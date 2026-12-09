@@ -1,7 +1,9 @@
 import 'dotenv/config';
 import express from 'express';
+import http from 'http';
 import path from 'path';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { WebSocketServer, WebSocket } from 'ws';
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
@@ -1283,6 +1285,474 @@ app.post('/api/transcribe-audio-to-sign', async (req, res) => {
   }
 });
 
+// ============================================================================
+// Real-Time Phone-Number Direct Call & WebRTC Signaling Hub (/ws/call)
+// ============================================================================
+interface CallClientSession {
+  ws: WebSocket;
+  phoneKey: string;
+  phoneDisplay: string;
+  name: string;
+  role: 'sign' | 'voice';
+  languageCode: string;
+  signSystem: 'ISL' | 'ASL';
+  cameraMode: '3d-avatar' | 'live-camera';
+  show3DInterpreter: boolean;
+  avatarProfile?: Record<string, unknown>;
+  busyCallId: string | null;
+  alive: boolean;
+}
+
+interface ActiveCallSession {
+  callId: string;
+  callerKey: string;
+  calleeKey: string;
+  status: 'ringing' | 'connected';
+  createdAt: number;
+}
+
+function normalizePhoneKeyServer(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length < 5) return '';
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+function sendWsJson(ws: WebSocket | undefined, payload: Record<string, unknown>): void {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  try {
+    ws.send(JSON.stringify(payload));
+  } catch {
+    // ignore send error on closing socket
+  }
+}
+
+function attachCallSignalingServer(httpServer: http.Server): () => void {
+  const wss = new WebSocketServer({ server: httpServer, path: '/ws/call' });
+  const clients = new Map<string, CallClientSession>();
+  const socketToPhone = new Map<WebSocket, string>();
+  const activeCalls = new Map<string, ActiveCallSession>();
+
+  const buildPublicPresenceList = () =>
+    Array.from(clients.values()).map((c) => ({
+      phoneKey: c.phoneKey,
+      phoneDisplay: c.phoneDisplay,
+      name: c.name,
+      role: c.role,
+      languageCode: c.languageCode,
+      signSystem: c.signSystem,
+      busy: Boolean(c.busyCallId),
+      avatarProfile: c.avatarProfile,
+    }));
+
+  const broadcastPresence = () => {
+    const onlineUsers = buildPublicPresenceList();
+    for (const c of clients.values()) {
+      sendWsJson(c.ws, { type: 'presence:list', onlineUsers });
+    }
+  };
+
+  const endCallSession = (callId: string, endedByKey?: string, reason?: string) => {
+    const session = activeCalls.get(callId);
+    if (!session) return;
+    activeCalls.delete(callId);
+
+    const caller = clients.get(session.callerKey);
+    const callee = clients.get(session.calleeKey);
+    if (caller && caller.busyCallId === callId) caller.busyCallId = null;
+    if (callee && callee.busyCallId === callId) callee.busyCallId = null;
+
+    if (caller && session.callerKey !== endedByKey) {
+      sendWsJson(caller.ws, { type: 'call:ended', callId, reason: reason || 'Call ended' });
+    }
+    if (callee && session.calleeKey !== endedByKey) {
+      sendWsJson(callee.ws, { type: 'call:ended', callId, reason: reason || 'Call ended' });
+    }
+    broadcastPresence();
+  };
+
+  const getPeerForSender = (callId: string, senderKey: string): CallClientSession | null => {
+    const session = activeCalls.get(callId);
+    if (!session) return null;
+    if (session.callerKey === senderKey) return clients.get(session.calleeKey) ?? null;
+    if (session.calleeKey === senderKey) return clients.get(session.callerKey) ?? null;
+    return null;
+  };
+
+  // Heartbeat keeps connections healthy behind Render / cloud reverse proxies
+  const heartbeat = setInterval(() => {
+    for (const [phoneKey, client] of clients.entries()) {
+      if (!client.alive) {
+        if (client.busyCallId) {
+          endCallSession(client.busyCallId, phoneKey, 'Connection lost');
+        }
+        clients.delete(phoneKey);
+        socketToPhone.delete(client.ws);
+        try {
+          client.ws.terminate();
+        } catch {
+          // ignore
+        }
+        continue;
+      }
+      client.alive = false;
+      try {
+        client.ws.ping();
+      } catch {
+        // ignore
+      }
+    }
+  }, 25_000);
+
+  wss.on('connection', (ws) => {
+    ws.on('pong', () => {
+      const key = socketToPhone.get(ws);
+      if (key) {
+        const c = clients.get(key);
+        if (c) c.alive = true;
+      }
+    });
+
+    ws.on('message', (rawBuf) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(String(rawBuf)) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      const type = typeof msg.type === 'string' ? msg.type : '';
+
+      if (type === 'register') {
+        const phoneKey = normalizePhoneKeyServer(msg.phone);
+        const name = typeof msg.name === 'string' ? msg.name.trim().slice(0, 60) : '';
+        const phoneDisplay = typeof msg.phone === 'string' ? msg.phone.trim().slice(0, 24) : '';
+        if (!phoneKey || !name) {
+          sendWsJson(ws, { type: 'error', message: 'Enter your name and a valid phone number to sign in.' });
+          return;
+        }
+
+        // Replace any previous stale socket under the same phone number cleanly
+        const prev = clients.get(phoneKey);
+        if (prev && prev.ws !== ws) {
+          socketToPhone.delete(prev.ws);
+          try {
+            prev.ws.close(1000, 'Signed in from another tab');
+          } catch {
+            // ignore
+          }
+        }
+
+        const session: CallClientSession = {
+          ws,
+          phoneKey,
+          phoneDisplay,
+          name,
+          role: msg.role === 'voice' ? 'voice' : 'sign',
+          languageCode: typeof msg.languageCode === 'string' ? msg.languageCode.slice(0, 20) : 'en-IN',
+          signSystem: msg.signSystem === 'ASL' ? 'ASL' : 'ISL',
+          cameraMode: msg.cameraMode === 'live-camera' ? 'live-camera' : '3d-avatar',
+          show3DInterpreter: msg.show3DInterpreter !== false,
+          avatarProfile:
+            msg.avatarProfile && typeof msg.avatarProfile === 'object'
+              ? (msg.avatarProfile as Record<string, unknown>)
+              : undefined,
+          busyCallId: prev?.busyCallId ?? null,
+          alive: true,
+        };
+
+        clients.set(phoneKey, session);
+        socketToPhone.set(ws, phoneKey);
+
+        sendWsJson(ws, {
+          type: 'registered',
+          self: {
+            phoneKey: session.phoneKey,
+            phoneDisplay: session.phoneDisplay,
+            name: session.name,
+            role: session.role,
+            languageCode: session.languageCode,
+            signSystem: session.signSystem,
+          },
+          onlineUsers: buildPublicPresenceList(),
+        });
+        broadcastPresence();
+        return;
+      }
+
+      const senderKey = socketToPhone.get(ws);
+      if (!senderKey) {
+        sendWsJson(ws, { type: 'error', message: 'Please log in with your name and phone number first.' });
+        return;
+      }
+      const sender = clients.get(senderKey);
+      if (!sender) return;
+      sender.alive = true;
+
+      if (type === 'call:initiate') {
+        const targetKey = normalizePhoneKeyServer(msg.targetPhone);
+        const callId =
+          typeof msg.callId === 'string' && msg.callId.trim()
+            ? msg.callId.trim().slice(0, 64)
+            : `call_${Date.now().toString(36)}`;
+
+        if (!targetKey) {
+          sendWsJson(ws, { type: 'call:unavailable', reason: 'Please enter a valid phone number.' });
+          return;
+        }
+        if (targetKey === senderKey) {
+          sendWsJson(ws, {
+            type: 'call:unavailable',
+            reason: 'Enter another person’s phone number to place a call.',
+          });
+          return;
+        }
+        if (sender.busyCallId) {
+          sendWsJson(ws, { type: 'call:unavailable', reason: 'End your current call first.' });
+          return;
+        }
+
+        const target = clients.get(targetKey);
+        if (!target || target.ws.readyState !== WebSocket.OPEN) {
+          sendWsJson(ws, {
+            type: 'call:unavailable',
+            targetPhone: typeof msg.targetPhone === 'string' ? msg.targetPhone : targetKey,
+            reason:
+              'That phone number is not currently online on the Call page. Share the Direct Call Link so they open Call with their number.',
+          });
+          return;
+        }
+        if (target.busyCallId) {
+          sendWsJson(ws, {
+            type: 'call:unavailable',
+            targetPhone: target.phoneDisplay,
+            reason: `${target.name} is currently on another call.`,
+          });
+          return;
+        }
+
+        if (msg.cameraMode === 'live-camera' || msg.cameraMode === '3d-avatar') {
+          sender.cameraMode = msg.cameraMode;
+        }
+        if (msg.avatarProfile && typeof msg.avatarProfile === 'object') {
+          sender.avatarProfile = msg.avatarProfile as Record<string, unknown>;
+        }
+
+        const callSession: ActiveCallSession = {
+          callId,
+          callerKey: sender.phoneKey,
+          calleeKey: target.phoneKey,
+          status: 'ringing',
+          createdAt: Date.now(),
+        };
+        activeCalls.set(callId, callSession);
+        sender.busyCallId = callId;
+        target.busyCallId = callId;
+
+        sendWsJson(sender.ws, {
+          type: 'call:ringing',
+          callId,
+          peer: {
+            phoneKey: target.phoneKey,
+            phoneDisplay: target.phoneDisplay,
+            name: target.name,
+            role: target.role,
+            languageCode: target.languageCode,
+            signSystem: target.signSystem,
+            cameraMode: target.cameraMode,
+            show3DInterpreter: target.show3DInterpreter,
+            avatarProfile: target.avatarProfile,
+          },
+        });
+
+        sendWsJson(target.ws, {
+          type: 'call:incoming',
+          callId,
+          caller: {
+            phoneKey: sender.phoneKey,
+            phoneDisplay: sender.phoneDisplay,
+            name: sender.name,
+            role: sender.role,
+            languageCode: sender.languageCode,
+            signSystem: sender.signSystem,
+            cameraMode: sender.cameraMode,
+            show3DInterpreter: sender.show3DInterpreter,
+            avatarProfile: sender.avatarProfile,
+          },
+        });
+
+        broadcastPresence();
+        return;
+      }
+
+      if (type === 'call:accept') {
+        const callId = typeof msg.callId === 'string' ? msg.callId : '';
+        const session = activeCalls.get(callId);
+        if (!session || session.calleeKey !== senderKey) return;
+
+        if (msg.cameraMode === 'live-camera' || msg.cameraMode === '3d-avatar') {
+          sender.cameraMode = msg.cameraMode;
+        }
+        if (typeof msg.show3DInterpreter === 'boolean') {
+          sender.show3DInterpreter = msg.show3DInterpreter;
+        }
+        if (msg.avatarProfile && typeof msg.avatarProfile === 'object') {
+          sender.avatarProfile = msg.avatarProfile as Record<string, unknown>;
+        }
+
+        session.status = 'connected';
+        const caller = clients.get(session.callerKey);
+        if (!caller) {
+          endCallSession(callId, senderKey, 'Caller disconnected');
+          return;
+        }
+
+        sendWsJson(caller.ws, {
+          type: 'call:accepted',
+          callId,
+          isInitiator: true,
+          peer: {
+            phoneKey: sender.phoneKey,
+            phoneDisplay: sender.phoneDisplay,
+            name: sender.name,
+            role: sender.role,
+            languageCode: sender.languageCode,
+            signSystem: sender.signSystem,
+            cameraMode: sender.cameraMode,
+            show3DInterpreter: sender.show3DInterpreter,
+            avatarProfile: sender.avatarProfile,
+          },
+        });
+
+        sendWsJson(sender.ws, {
+          type: 'call:accepted',
+          callId,
+          isInitiator: false,
+          peer: {
+            phoneKey: caller.phoneKey,
+            phoneDisplay: caller.phoneDisplay,
+            name: caller.name,
+            role: caller.role,
+            languageCode: caller.languageCode,
+            signSystem: caller.signSystem,
+            cameraMode: caller.cameraMode,
+            show3DInterpreter: caller.show3DInterpreter,
+            avatarProfile: caller.avatarProfile,
+          },
+        });
+        return;
+      }
+
+      if (type === 'call:decline') {
+        const callId = typeof msg.callId === 'string' ? msg.callId : '';
+        const session = activeCalls.get(callId);
+        if (!session) return;
+        activeCalls.delete(callId);
+        const caller = clients.get(session.callerKey);
+        const callee = clients.get(session.calleeKey);
+        if (caller && caller.busyCallId === callId) caller.busyCallId = null;
+        if (callee && callee.busyCallId === callId) callee.busyCallId = null;
+        if (caller && session.callerKey !== senderKey) {
+          sendWsJson(caller.ws, {
+            type: 'call:declined',
+            callId,
+            reason: typeof msg.reason === 'string' ? msg.reason : `${sender.name} declined the call.`,
+          });
+        }
+        broadcastPresence();
+        return;
+      }
+
+      if (type === 'call:end') {
+        const callId = typeof msg.callId === 'string' ? msg.callId : sender.busyCallId || '';
+        if (callId) {
+          endCallSession(callId, senderKey, `${sender.name} ended the call.`);
+        }
+        return;
+      }
+
+      if (type === 'rtc:offer' || type === 'rtc:answer' || type === 'rtc:ice') {
+        const callId = typeof msg.callId === 'string' ? msg.callId : sender.busyCallId || '';
+        const peer = getPeerForSender(callId, senderKey);
+        if (peer) {
+          sendWsJson(peer.ws, { ...msg, callId, fromPhoneKey: senderKey });
+        }
+        return;
+      }
+
+      if (type === 'call:mode') {
+        if (msg.cameraMode === 'live-camera' || msg.cameraMode === '3d-avatar') {
+          sender.cameraMode = msg.cameraMode;
+        }
+        if (typeof msg.show3DInterpreter === 'boolean') {
+          sender.show3DInterpreter = msg.show3DInterpreter;
+        }
+        const callId = typeof msg.callId === 'string' ? msg.callId : sender.busyCallId || '';
+        const peer = getPeerForSender(callId, senderKey);
+        if (peer) {
+          sendWsJson(peer.ws, {
+            type: 'call:mode',
+            callId,
+            cameraMode: sender.cameraMode,
+            show3DInterpreter: sender.show3DInterpreter,
+            fromName: sender.name,
+          });
+        }
+        return;
+      }
+
+      if (type === 'call:avatar') {
+        if (msg.avatarProfile && typeof msg.avatarProfile === 'object') {
+          sender.avatarProfile = msg.avatarProfile as Record<string, unknown>;
+        }
+        const callId = typeof msg.callId === 'string' ? msg.callId : sender.busyCallId || '';
+        const peer = getPeerForSender(callId, senderKey);
+        if (peer) {
+          sendWsJson(peer.ws, {
+            type: 'call:avatar',
+            callId,
+            avatarProfile: sender.avatarProfile,
+          });
+        }
+        return;
+      }
+
+      if (type === 'call:speech-sign' || type === 'call:reply-voice') {
+        const callId = typeof msg.callId === 'string' ? msg.callId : sender.busyCallId || '';
+        const peer = getPeerForSender(callId, senderKey);
+        if (peer) {
+          sendWsJson(peer.ws, {
+            ...msg,
+            callId,
+            fromName: sender.name,
+            fromRole: sender.role,
+          });
+        }
+        return;
+      }
+    });
+
+    ws.on('close', () => {
+      const phoneKey = socketToPhone.get(ws);
+      socketToPhone.delete(ws);
+      if (!phoneKey) return;
+      const existing = clients.get(phoneKey);
+      if (existing && existing.ws === ws) {
+        if (existing.busyCallId) {
+          endCallSession(existing.busyCallId, phoneKey, `${existing.name} disconnected.`);
+        }
+        clients.delete(phoneKey);
+        broadcastPresence();
+      }
+    });
+  });
+
+  return () => {
+    clearInterval(heartbeat);
+    wss.close();
+  };
+}
+
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     // Replace any legacy /sw.js from earlier sessions in dev so stale Vite dep hashes cannot split React
@@ -1415,8 +1885,11 @@ export class ErrorOverlay extends HTMLElement {
     console.log(`SilentVoice server running at http://0.0.0.0:${PORT}`);
   });
 
+  const closeCallHub = attachCallSignalingServer(server);
+
   const shutdown = (signal: string) => {
     console.log(`Received ${signal}, shutting down gracefully...`);
+    closeCallHub();
     server.close(() => {
       process.exit(0);
     });

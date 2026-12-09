@@ -3,11 +3,13 @@ import {
   Camera,
   Ear,
   Lock,
+  Phone,
   Shield,
   SlidersHorizontal,
   Unlock,
   WifiOff,
 } from 'lucide-react';
+import { CallView } from './components/CallView';
 import { CommunicateView } from './components/CommunicateView';
 import { ListenView } from './components/ListenView';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -48,7 +50,14 @@ function uid(prefix: string): string {
 
 export default function App() {
   const isOnline = useOnlineStatus();
-  const [activeTab, setActiveTab] = useState<NavTab>('communicate');
+  const [initialCallPhone] = useState<string>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('call')?.trim() || '';
+    } catch {
+      return '';
+    }
+  });
+  const [activeTab, setActiveTab] = useState<NavTab>(() => (initialCallPhone ? 'call' : 'communicate'));
   const [onlineAiAvailable, setOnlineAiAvailable] = useState(false);
   const [providers, setProviders] = useState<ProviderAvailability>(DEFAULT_PROVIDERS);
 
@@ -477,6 +486,7 @@ export default function App() {
   const navItems: Array<{ id: NavTab; label: string; mobileLabel: string; icon: React.ReactNode }> = [
     { id: 'communicate', label: 'Communicate', mobileLabel: 'Speak', icon: <Camera className="w-5 h-5" /> },
     { id: 'listen', label: 'Live Captions', mobileLabel: 'Listen', icon: <Ear className="w-5 h-5" /> },
+    { id: 'call', label: 'Call', mobileLabel: 'Call', icon: <Phone className="w-5 h-5" /> },
     { id: 'train', label: 'Train Model', mobileLabel: 'Train', icon: <SlidersHorizontal className="w-5 h-5" /> },
     { id: 'vault', label: 'Encrypted Vault', mobileLabel: 'Vault', icon: <Shield className="w-5 h-5" /> },
   ];
@@ -591,6 +601,16 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'call' && (
+          <CallView
+            isOnline={isOnline}
+            onlineAiAvailable={onlineAiAvailable}
+            settings={vault.settings}
+            contacts={vault.contacts}
+            initialDialPhone={initialCallPhone}
+          />
+        )}
+
         {activeTab === 'train' && (
           <TrainModelView
             settings={vault.settings}
@@ -638,7 +658,7 @@ export default function App() {
         aria-label="Mobile navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
       >
-        <div className="grid grid-cols-4 h-14 items-center">
+        <div className="grid grid-cols-5 h-14 items-center">
           {navItems.map((item) => {
             const active = activeTab === item.id;
             return (

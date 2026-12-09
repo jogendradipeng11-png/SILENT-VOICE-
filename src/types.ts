@@ -1,4 +1,4 @@
-export type NavTab = 'communicate' | 'listen' | 'train' | 'vault';
+export type NavTab = 'communicate' | 'listen' | 'call' | 'train' | 'vault';
 
 export type EngineMode = 'offline' | 'hybrid';
 
@@ -261,3 +261,38 @@ export interface EncryptedEnvelope {
   ciphertext: string; // base64
   updatedAt: number;
 }
+
+export interface Avatar3DProfile {
+  preset: 'man' | 'woman' | 'custom';
+  label: string;
+  skinColor: string;
+  hairColor: string;
+  hairStyle: 'classic' | 'short' | 'long' | 'none';
+  outfitColor: string;
+  accentColor: string;
+  hasBeard: boolean;
+  hasGlasses: boolean;
+  customPhotoDataUrl?: string;
+}
+
+export type CallCameraMode = '3d-avatar' | 'live-camera';
+
+export type CallUserRole = 'sign' | 'voice';
+
+export interface CallAccount {
+  name: string;
+  phone: string;
+  role: CallUserRole;
+}
+
+export interface CallOnlineUser {
+  phoneKey: string;
+  phoneDisplay: string;
+  name: string;
+  role: CallUserRole;
+  languageCode: string;
+  signSystem: SignSystem;
+  busy: boolean;
+  avatarProfile?: Avatar3DProfile;
+}
+

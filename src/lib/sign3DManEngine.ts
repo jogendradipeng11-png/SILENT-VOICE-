@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import type { SignPoseKey, SignStep, SignSystem, SignTranslationResult } from '../types';
+import type { Avatar3DProfile, SignPoseKey, SignStep, SignSystem, SignTranslationResult } from '../types';
 import { evaluatePoseRig, interpolateRigs, type HandShape, type SignerRigPose } from './signActionAnimator';
 
 export type CameraPreset3D = 'front' | 'closeup' | 'angle';
@@ -63,6 +63,22 @@ interface ManRig3D {
   letterCanvas: HTMLCanvasElement;
   letterTexture: THREE.CanvasTexture;
   lastRenderedLetter: string;
+  // Customizable 3D avatar refs ("3D Man", "3D Woman", or "Own Make")
+  skinMat: THREE.MeshStandardMaterial;
+  jacketMat: THREE.MeshStandardMaterial;
+  cuffMat: THREE.MeshStandardMaterial;
+  hairMat: THREE.MeshStandardMaterial;
+  beardMat: THREE.MeshStandardMaterial;
+  pedestalRimMat: THREE.MeshStandardMaterial;
+  haloMat: THREE.MeshBasicMaterial;
+  beardMesh: THREE.Mesh;
+  hairCrownMesh: THREE.Mesh;
+  hairQuiffMesh: THREE.Mesh;
+  longHairGroup: THREE.Group;
+  glassesGroup: THREE.Group;
+  torsoMesh: THREE.Mesh;
+  leftShoulderCap: THREE.Mesh;
+  rightShoulderCap: THREE.Mesh;
 }
 
 interface Pose3DTargets {
@@ -501,6 +517,49 @@ function build3DManCharacter(renderer: THREE.WebGLRenderer): ManRig3D {
   hairQuiff.castShadow = true;
   headGroup.add(hairQuiff);
 
+  // Optional Long Hair Group (hidden by default for classic 3D Man; shown for 3D Woman or Own Make long hair)
+  const longHairGroup = new THREE.Group();
+  const hairBack = new THREE.Mesh(new THREE.CapsuleGeometry(0.115, 0.24, 10, 16), hairMat);
+  hairBack.position.set(0, -0.07, -0.078);
+  hairBack.scale.set(1.22, 1.0, 0.72);
+  longHairGroup.add(hairBack);
+
+  const leftSideLock = new THREE.Mesh(new THREE.CapsuleGeometry(0.038, 0.22, 8, 12), hairMat);
+  leftSideLock.position.set(-0.132, -0.075, -0.015);
+  const rightSideLock = leftSideLock.clone();
+  rightSideLock.position.x = 0.132;
+  longHairGroup.add(leftSideLock, rightSideLock);
+  longHairGroup.visible = false;
+  headGroup.add(longHairGroup);
+
+  // Optional Stylish Eyeglasses Group (hidden by default; toggleable in Own Make 3D customizer)
+  const glassesGroup = new THREE.Group();
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.25,
+    metalness: 0.75,
+  });
+  const lensMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe0f2fe,
+    roughness: 0.05,
+    metalness: 0.0,
+    transparent: true,
+    opacity: 0.24,
+  });
+  const leftRim = new THREE.Mesh(new THREE.TorusGeometry(0.034, 0.0042, 8, 24), frameMat);
+  leftRim.position.set(-0.052, 0.028, 0.149);
+  const rightRim = leftRim.clone();
+  rightRim.position.x = 0.052;
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.0055, 0.006), frameMat);
+  bridge.position.set(0, 0.03, 0.151);
+  const leftLens = new THREE.Mesh(new THREE.CircleGeometry(0.032, 20), lensMat);
+  leftLens.position.set(-0.052, 0.028, 0.148);
+  const rightLens = leftLens.clone();
+  rightLens.position.x = 0.052;
+  glassesGroup.add(leftRim, rightRim, bridge, leftLens, rightLens);
+  glassesGroup.visible = false;
+  headGroup.add(glassesGroup);
+
   // Expressive Eyes with catchlight + animated eyelids
   const createEye = (xSign: number) => {
     const eyeGroup = new THREE.Group();
@@ -660,6 +719,21 @@ function build3DManCharacter(renderer: THREE.WebGLRenderer): ManRig3D {
     letterCanvas: lBadge.canvas,
     letterTexture: lBadge.texture,
     lastRenderedLetter: 'A',
+    skinMat,
+    jacketMat,
+    cuffMat,
+    hairMat,
+    beardMat,
+    pedestalRimMat,
+    haloMat,
+    beardMesh: beard,
+    hairCrownMesh: hairCrown,
+    hairQuiffMesh: hairQuiff,
+    longHairGroup,
+    glassesGroup,
+    torsoMesh,
+    leftShoulderCap,
+    rightShoulderCap,
   };
 }
 
@@ -1408,6 +1482,66 @@ export class Sign3DManController {
     if (preset === 'front') this.targetOrbitYaw = 0;
     else if (preset === 'closeup') this.targetOrbitYaw = 0;
     else if (preset === 'angle') this.targetOrbitYaw = 0.42;
+  }
+
+  /**
+   * Live-updates the 3D signer's appearance ("3D Man", "3D Woman", or "Own Make" custom avatar)
+   * without tearing down or recreating the WebGL context.
+   */
+  setAvatarProfile(profile?: Avatar3DProfile): void {
+    if (this.isDisposed) return;
+    if (!profile) {
+      this.man.skinMat.color.set('#DCA47D');
+      this.man.jacketMat.color.set('#0F5C5C');
+      this.man.cuffMat.color.set('#0B3D3E');
+      this.man.hairMat.color.set('#1A1D24');
+      this.man.beardMat.color.set('#242830');
+      this.man.pedestalRimMat.color.set('#14B8A6');
+      this.man.pedestalRimMat.emissive.set('#0D9488');
+      this.man.haloMat.color.set('#2DD4BF');
+      this.man.beardMesh.visible = true;
+      this.man.hairCrownMesh.visible = true;
+      this.man.hairQuiffMesh.visible = true;
+      this.man.longHairGroup.visible = false;
+      this.man.glassesGroup.visible = false;
+      this.man.torsoMesh.scale.set(1.06, 1, 0.62);
+      this.man.leftShoulderCap.scale.set(1.0, 0.92, 0.88);
+      this.man.rightShoulderCap.scale.set(1.0, 0.92, 0.88);
+      return;
+    }
+
+    try {
+      this.man.skinMat.color.set(profile.skinColor || '#DCA47D');
+      this.man.jacketMat.color.set(profile.outfitColor || '#0F5C5C');
+      const darkerCuff = new THREE.Color(profile.outfitColor || '#0F5C5C').multiplyScalar(0.74);
+      this.man.cuffMat.color.copy(darkerCuff);
+      this.man.hairMat.color.set(profile.hairColor || '#1A1D24');
+      this.man.beardMat.color.set(profile.hairColor || '#242830');
+      const accent = new THREE.Color(profile.accentColor || '#14B8A6');
+      this.man.pedestalRimMat.color.copy(accent);
+      this.man.pedestalRimMat.emissive.copy(accent).multiplyScalar(0.65);
+      this.man.haloMat.color.copy(accent);
+    } catch {
+      // ignore invalid CSS hex gracefully
+    }
+
+    this.man.beardMesh.visible = Boolean(profile.hasBeard);
+    this.man.glassesGroup.visible = Boolean(profile.hasGlasses);
+
+    const style = profile.hairStyle || 'classic';
+    this.man.hairCrownMesh.visible = style !== 'none';
+    this.man.hairQuiffMesh.visible = style === 'classic';
+    this.man.longHairGroup.visible = style === 'long';
+
+    if (profile.preset === 'woman') {
+      this.man.torsoMesh.scale.set(0.92, 1, 0.56);
+      this.man.leftShoulderCap.scale.set(0.84, 0.84, 0.82);
+      this.man.rightShoulderCap.scale.set(0.84, 0.84, 0.82);
+    } else {
+      this.man.torsoMesh.scale.set(1.06, 1, 0.62);
+      this.man.leftShoulderCap.scale.set(1.0, 0.92, 0.88);
+      this.man.rightShoulderCap.scale.set(1.0, 0.92, 0.88);
+    }
   }
 
   nudgeOrbitYaw(deltaRad: number): void {

@@ -1,6 +1,6 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Eye, MoveHorizontal, Rotate3d, User } from 'lucide-react';
-import type { SignStep, SignTranslationResult } from '../types';
+import type { Avatar3DProfile, SignStep, SignTranslationResult } from '../types';
 import { CameraPreset3D, Sign3DManController } from '../lib/sign3DManEngine';
 
 export interface Exported3DSignVideo {
@@ -25,6 +25,7 @@ interface Sign3DManStageProps {
   speedMs: number;
   activeStepIndex: number;
   isListening?: boolean;
+  avatarProfile?: Avatar3DProfile;
   progressBarRef?: React.RefObject<HTMLDivElement | null>;
   onStepChange?: (stepIndex: number) => void;
   onWebGLError?: () => void;
@@ -39,6 +40,7 @@ export const Sign3DManStage = forwardRef<Sign3DManStageHandle, Sign3DManStagePro
       speedMs,
       activeStepIndex,
       isListening = false,
+      avatarProfile,
       progressBarRef,
       onStepChange,
       onWebGLError,
@@ -139,6 +141,9 @@ export const Sign3DManStage = forwardRef<Sign3DManStageHandle, Sign3DManStagePro
         return;
       }
       controllerRef.current = ctrl;
+      if (avatarProfile) {
+        ctrl.setAvatarProfile(avatarProfile);
+      }
 
       let disposed = false;
       let rafId: number | null = null;
@@ -240,6 +245,11 @@ export const Sign3DManStage = forwardRef<Sign3DManStageHandle, Sign3DManStagePro
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    // Live-apply 3D Avatar customizations without recreating WebGL context
+    useEffect(() => {
+      controllerRef.current?.setAvatarProfile(avatarProfile);
+    }, [avatarProfile]);
+
     const handleSelectPreset = (preset: CameraPreset3D) => {
       setCameraPresetState(preset);
       controllerRef.current?.setCameraPreset(preset);
@@ -305,9 +315,19 @@ export const Sign3DManStage = forwardRef<Sign3DManStageHandle, Sign3DManStagePro
         {/* Top-left clean studio tag (solid/rgba surface — no backdrop-blur over WebGL) */}
         <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2">
           <div className="px-2.5 py-1 rounded-lg bg-slate-950/85 border border-teal-500/40 text-[11px] font-semibold text-teal-200 inline-flex items-center gap-1.5">
-            <User className="w-3.5 h-3.5 text-teal-400 shrink-0" aria-hidden="true" />
+            {avatarProfile?.customPhotoDataUrl ? (
+              <img
+                src={avatarProfile.customPhotoDataUrl}
+                alt={avatarProfile.label}
+                className="w-4 h-4 rounded-full object-cover border border-teal-400/70 shrink-0"
+              />
+            ) : (
+              <User className="w-3.5 h-3.5 text-teal-400 shrink-0" aria-hidden="true" />
+            )}
             <span>
-              {translation ? `3D AI Sign Man · ${translation.signSystem}` : '3D AI Sign Man'}
+              {translation
+                ? `${avatarProfile?.label || '3D AI Sign Man'} · ${translation.signSystem}`
+                : avatarProfile?.label || '3D AI Sign Man'}
             </span>
           </div>
           {isListening && (
