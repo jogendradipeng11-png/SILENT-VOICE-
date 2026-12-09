@@ -18,9 +18,11 @@ import {
 } from 'lucide-react';
 import { CameraLipStage, type CapturePayload } from './CameraLipStage';
 import { JarvisExplainPanel } from './JarvisExplainPanel';
+import { SignVideoWhatsAppStudio } from './SignVideoWhatsAppStudio';
 import {
   GLOBAL_LANGUAGES,
-  INDIAN_LANGUAGES,
+  INDIAN_OFFICIAL_LANGUAGES,
+  INDIAN_REGIONAL_LANGUAGES,
   getLanguageByCode,
   getLocalizedCorePhrase,
   getLocalizedCorePhrasebook,
@@ -82,6 +84,7 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
   const [isTranslating, setIsTranslating] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [selectedContactId, setSelectedContactId] = useState<string>('');
+  const [langFilter, setLangFilter] = useState('');
   const [feedbackNotice, setFeedbackNotice] = useState<string>('');
   const [errorNotice, setErrorNotice] = useState<string>('');
   const [hasFeedbackSubmitted, setHasFeedbackSubmitted] = useState(false);
@@ -94,6 +97,22 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
     () => getLanguageByCode(settings.languageCode),
     [settings.languageCode]
   );
+
+  const filteredLanguageGroups = useMemo(() => {
+    const q = langFilter.trim().toLowerCase();
+    const match = (l: { name: string; nativeName: string; code: string; stateOrArea?: string }) =>
+      !q ||
+      l.code === settings.languageCode ||
+      l.name.toLowerCase().includes(q) ||
+      l.nativeName.toLowerCase().includes(q) ||
+      (l.stateOrArea ?? '').toLowerCase().includes(q);
+
+    return {
+      official: INDIAN_OFFICIAL_LANGUAGES.filter(match),
+      regional: INDIAN_REGIONAL_LANGUAGES.filter(match),
+      global: GLOBAL_LANGUAGES.filter(match),
+    };
+  }, [langFilter, settings.languageCode]);
 
   const quickPhrases = useMemo(
     () => getLocalizedCorePhrasebook(settings.languageCode),
@@ -116,7 +135,7 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
   const handleSpeak = (textToSpeak?: string, langOverride?: string) => {
     const content = (textToSpeak ?? activeText).trim();
     if (!content) return;
-    if (isSpeaking) {
+    if (isSpeaking && !textToSpeak) {
       stopSpeaking();
       setIsSpeaking(false);
       return;
@@ -161,7 +180,10 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
           body: JSON.stringify({
             frames: payload.frames,
             targetLanguage: currentLang.code,
-            languageName: currentLang.name,
+            languageName: currentLang.stateOrArea
+              ? `${currentLang.name} (${currentLang.stateOrArea})`
+              : currentLang.name,
+            cameraFacing: payload.cameraFacing,
             provider: settings.preferredProvider === 'offline-cache' ? 'auto' : settings.preferredProvider,
             userLearnedPhrases: learnedProfiles.map((p) => p.phrase).slice(0, 20),
             recentHistory: recentPhrases.slice(0, 6),
@@ -178,7 +200,10 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
           transcript: string;
           englishMeaning?: string;
           visemeSequence: string;
+          faceExpression?: string;
+          signLanguage?: string;
           gesture: string;
+          fastExplanation?: string;
           confidence: number;
           alternatives: string[];
           providerUsed?: 'gemini' | 'grok' | 'local';
@@ -195,7 +220,10 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
           transcript: data.transcript,
           englishMeaning: data.englishMeaning,
           visemeSequence: data.visemeSequence,
+          faceExpression: data.faceExpression || payload.summary.faceExpression,
+          signLanguage: data.signLanguage || payload.summary.signLanguageCue,
           gesture: data.gesture,
+          fastExplanation: data.fastExplanation,
           confidence: data.confidence,
           alternatives: Array.isArray(data.alternatives) ? data.alternatives : [],
           engineUsed,
@@ -203,7 +231,7 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
           timestamp: Date.now(),
         });
       } else {
-        // 100% Offline Local DTW + Kinematic Viseme Classification
+        // 100% Offline Local DTW + Complete Face, Lip & Sign Language Classification
         const offlineRes = classifyOfflineSequence(
           payload.sequence,
           learnedProfiles,
@@ -228,6 +256,12 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
   const handleQuickPhrase = (key: CorePhraseKey, source: 'gesture' | 'quick-phrase' = 'quick-phrase') => {
     const localized = getLocalizedCorePhrase(key, settings.languageCode);
     const meta = quickPhrases.find((p) => p.key === key);
+    const faceExp =
+      meta?.category === 'emergency' || meta?.category === 'medical'
+        ? 'Expressive urgent face (raised brows, focused eyes)'
+        : meta?.category === 'social'
+        ? 'Warm friendly expression (gentle smile)'
+        : 'Clear steady facial expression';
     setErrorNotice('');
     setActiveText(localized);
     setEnglishGloss(meta?.english ?? '');
@@ -235,7 +269,12 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
       transcript: localized,
       englishMeaning: meta?.english,
       visemeSequence: meta?.visemeCue ?? 'Direct phrase',
+      faceExpression: faceExp,
+      signLanguage: meta?.signCue ?? 'None',
       gesture: meta?.gestureCue ?? 'None',
+      fastExplanation: meta
+        ? `${meta.english} — Face: ${faceExp}. Lips: ${meta.visemeCue}. Sign: ${meta.signCue}.`
+        : undefined,
       confidence: 100,
       alternatives: [],
       engineUsed: 'offline-local',
@@ -247,7 +286,7 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
     if (settings.hapticFeedback) triggerHapticPulse(25);
     if (settings.autoSpeak) handleSpeak(localized, settings.languageCode);
     if (source === 'gesture') {
-      notify('Gesture translated locally (offline)');
+      notify('Sign & lip phrase translated locally (offline)');
     }
   };
 
@@ -380,7 +419,7 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
 
     // 1) Check persistent local App Cache first for zero-latency offline reuse
     const cached = getCachedJarvisExplanation(phrase, currentLang.code);
-    if (cached) {
+    if (cached && cached.faceExpressionGuide && cached.signLanguageGuide) {
       setJarvisData(cached);
       return;
     }
@@ -391,6 +430,8 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
         languageCode: currentLang.code,
         visemeSequence: lastResult?.visemeSequence,
         gesture: lastResult?.gesture,
+        faceExpression: lastResult?.faceExpression,
+        signLanguage: lastResult?.signLanguage,
       });
       setCachedJarvisExplanation(offline);
       setJarvisData(offline);
@@ -405,9 +446,13 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
         body: JSON.stringify({
           phrase,
           languageCode: currentLang.code,
-          languageName: currentLang.name,
+          languageName: currentLang.stateOrArea
+            ? `${currentLang.name} (${currentLang.stateOrArea})`
+            : currentLang.name,
           visemeSequence: lastResult?.visemeSequence,
           gesture: lastResult?.gesture,
+          faceExpression: lastResult?.faceExpression,
+          signLanguage: lastResult?.signLanguage,
           contextMode: 'lip-output',
           provider: settings.preferredProvider === 'offline-cache' ? 'auto' : settings.preferredProvider,
         }),
@@ -421,12 +466,14 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
       setJarvisData(data);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Online Jarvis unavailable.';
-      setJarvisError(`${msg} Showing Offline Jarvis Lip Guide instead.`);
+      setJarvisError(`${msg} Showing Offline Jarvis Face, Lip & Sign Guide instead.`);
       const offline = buildOfflineJarvisExplanation({
         phrase,
         languageCode: currentLang.code,
         visemeSequence: lastResult?.visemeSequence,
         gesture: lastResult?.gesture,
+        faceExpression: lastResult?.faceExpression,
+        signLanguage: lastResult?.signLanguage,
       });
       setJarvisData(offline);
     } finally {
@@ -452,10 +499,10 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-200/80 dark:border-slate-800">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50 [text-wrap:balance]">
-            Lip & Gesture to Speech
+            Face, Lip & Sign Language to Speech
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Mouth words or sign naturally in front of either camera. Works fully offline with encrypted on-device learning.
+            Auto-checks complete facial expressions, lip movements, and ISL/ASL signs from both cameras across 200+ Indian & world languages.
           </p>
         </div>
 
@@ -528,40 +575,63 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
             </select>
           </label>
 
-          {/* All 22 Indian Languages + World Languages Selector */}
-          <label className="relative inline-flex items-center">
-            <Globe
-              className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none"
-              aria-hidden="true"
+          {/* Searchable 200+ Indian Languages + World Languages Selector */}
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              value={langFilter}
+              onChange={(e) => setLangFilter(e.target.value)}
+              placeholder="Filter 208 Indian langs..."
+              aria-label="Filter Indian and world languages"
+              className="min-h-[44px] w-44 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-teal-600"
             />
-            <span className="sr-only">Output Language</span>
-            <select
-              value={settings.languageCode}
-              onChange={(e) => void handleLanguageChange(e.target.value)}
-              className="min-h-[44px] pl-9 pr-8 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-teal-600"
-            >
-              <optgroup label="Indian Languages (All 22 Official + English India)">
-                {INDIAN_LANGUAGES.map((lang) => (
-                  <option key={lang.code} value={lang.code}>
-                    {lang.name} — {lang.nativeName}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label="World Languages">
-                {GLOBAL_LANGUAGES.map((lang) => (
-                  <option key={lang.code} value={lang.code}>
-                    {lang.name} — {lang.nativeName}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
-          </label>
+            <label className="relative inline-flex items-center">
+              <Globe
+                className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none"
+                aria-hidden="true"
+              />
+              <span className="sr-only">Output Language</span>
+              <select
+                value={settings.languageCode}
+                onChange={(e) => void handleLanguageChange(e.target.value)}
+                className="min-h-[44px] max-w-[260px] pl-9 pr-8 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-900 dark:text-slate-100 focus-visible:outline-2 focus-visible:outline-teal-600"
+              >
+                {filteredLanguageGroups.official.length > 0 && (
+                  <optgroup label={`Official Indian Languages (${filteredLanguageGroups.official.length})`}>
+                    {filteredLanguageGroups.official.map((lang) => (
+                      <option key={lang.code} value={lang.code}>
+                        {lang.name} — {lang.nativeName}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {filteredLanguageGroups.regional.length > 0 && (
+                  <optgroup label={`Regional, State & Tribal Languages of India (${filteredLanguageGroups.regional.length})`}>
+                    {filteredLanguageGroups.regional.map((lang) => (
+                      <option key={lang.code} value={lang.code}>
+                        {lang.name} — {lang.nativeName}{lang.stateOrArea ? ` (${lang.stateOrArea})` : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {filteredLanguageGroups.global.length > 0 && (
+                  <optgroup label={`World Languages (${filteredLanguageGroups.global.length})`}>
+                    {filteredLanguageGroups.global.map((lang) => (
+                      <option key={lang.code} value={lang.code}>
+                        {lang.name} — {lang.nativeName}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+            </label>
+          </div>
         </div>
       </div>
 
       {/* Main 2-Column Balanced Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* Left: Live Camera & Lip-Gesture Vision Stage */}
+        {/* Left: Live Camera & Full-Face / Lip / Sign Vision Stage */}
         <div className="lg:col-span-7 flex flex-col">
           <CameraLipStage
             mode="recognize"
@@ -570,6 +640,7 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
               onUpdateSettings({ mirrorFrontCamera: !settings.mirrorFrontCamera })
             }
             captureFramesForOnline={canUseOnlineAi}
+            captureDurationMs={1800}
             isProcessing={isProcessing}
             onCaptureComplete={(p) => void handleCaptureComplete(p)}
             onQuickGestureTrigger={(key) => handleQuickPhrase(key, 'gesture')}
@@ -590,6 +661,7 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
                     : '100% Offline Private Local Engine'}
                   {' · '}
                   {currentLang.nativeName}
+                  {currentLang.stateOrArea ? ` · ${currentLang.stateOrArea}` : ''}
                 </p>
               </div>
               <button
@@ -611,7 +683,7 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
                 }}
                 dir={currentLang.dir ?? 'ltr'}
                 rows={3}
-                placeholder={`Mouth a phrase or tap a quick gesture to speak in ${currentLang.name}...`}
+                placeholder={`Move lips, express with your face, or sign in front of either camera (${currentLang.name})...`}
                 aria-label="Recognized speech and text output"
                 className={`w-full rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 p-4 text-slate-900 dark:text-white placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-teal-600 resize-none leading-snug font-display font-semibold ${
                   settings.largeTextMode ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl'
@@ -625,27 +697,52 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
               )}
             </div>
 
-            {/* Clean unboxed recognition metadata */}
+            {/* Clean unboxed recognition metadata (Face · Lips · Sign Language) */}
             {lastResult && (
-              <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span>
-                  {lastResult.engineUsed === 'online-gemini'
-                    ? 'Gemini AI'
-                    : lastResult.engineUsed === 'online-grok'
-                    ? 'Grok (xAI)'
-                    : lastResult.engineUsed === 'local-server'
-                    ? 'Local Model Server'
-                    : 'Offline Local Cache'}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">{lastResult.confidence}% match</span>
-                <span aria-hidden="true">·</span>
-                <span>{lastResult.visemeSequence}</span>
-                {lastResult.gesture && lastResult.gesture !== 'None' && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>Gesture: {lastResult.gesture}</span>
-                  </>
+              <div className="text-xs text-slate-500 dark:text-slate-400 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span>
+                    {lastResult.engineUsed === 'online-gemini'
+                      ? 'Gemini AI'
+                      : lastResult.engineUsed === 'online-grok'
+                      ? 'Grok (xAI)'
+                      : lastResult.engineUsed === 'local-server'
+                      ? 'Local Model Server'
+                      : 'Offline Local Cache'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums">{lastResult.confidence}% match</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Lips: {lastResult.visemeSequence}</span>
+                </div>
+
+                {(lastResult.faceExpression || (lastResult.signLanguage && lastResult.signLanguage !== 'None')) && (
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-600 dark:text-slate-300">
+                    {lastResult.faceExpression && (
+                      <span>Face: {lastResult.faceExpression}</span>
+                    )}
+                    {lastResult.faceExpression && lastResult.signLanguage && lastResult.signLanguage !== 'None' && (
+                      <span aria-hidden="true">·</span>
+                    )}
+                    {lastResult.signLanguage && lastResult.signLanguage !== 'None' && (
+                      <span>Sign: {lastResult.signLanguage}</span>
+                    )}
+                  </div>
+                )}
+
+                {lastResult.fastExplanation && (
+                  <div className="pt-1.5 flex items-start justify-between gap-2 text-slate-700 dark:text-slate-200 border-t border-slate-100 dark:border-slate-800">
+                    <p className="leading-relaxed">{lastResult.fastExplanation}</p>
+                    <button
+                      type="button"
+                      onClick={() => handleSpeak(lastResult.fastExplanation, 'en-IN')}
+                      className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-teal-600 text-[11px] font-semibold text-teal-800 dark:text-teal-300 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                      title="Speak fast face, lip, and sign explanation"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      <span>Speak Explain</span>
+                    </button>
+                  </div>
                 )}
               </div>
             )}
@@ -829,6 +926,21 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
         onClose={() => {
           setJarvisData(null);
           setJarvisError('');
+        }}
+      />
+
+      {/* Sign Video Recorder & Incoming WhatsApp Sign Video AI Decoder */}
+      <SignVideoWhatsAppStudio
+        isOnline={isOnline}
+        onlineAiAvailable={onlineAiAvailable}
+        settings={settings}
+        currentLang={currentLang}
+        learnedProfiles={learnedProfiles}
+        contacts={contacts}
+        onApplyToMainOutput={(text, englishMeaning) => {
+          setActiveText(text);
+          setEnglishGloss(englishMeaning ?? '');
+          onAddConversationTurn('me', text, currentLang.code);
         }}
       />
 

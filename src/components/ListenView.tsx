@@ -1,8 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookmarkPlus,
   Bot,
+  ClipboardPaste,
+  FileAudio,
   Globe,
+  Hand,
   Loader2,
   MessageCircle,
   Mic,
@@ -13,9 +16,11 @@ import {
   Volume2,
 } from 'lucide-react';
 import { JarvisExplainPanel } from './JarvisExplainPanel';
+import { SignLanguagePlayer } from './SignLanguagePlayer';
 import {
   GLOBAL_LANGUAGES,
-  INDIAN_LANGUAGES,
+  INDIAN_OFFICIAL_LANGUAGES,
+  INDIAN_REGIONAL_LANGUAGES,
   getLanguageByCode,
   getLocalizedCorePhrase,
   type CorePhraseKey,
@@ -23,17 +28,29 @@ import {
 import { buildOfflineJarvisExplanation } from '../lib/jarvisOffline';
 import {
   getCachedJarvisExplanation,
+  getCachedSignTranslation,
   getCachedTranslation,
   setCachedJarvisExplanation,
+  setCachedSignTranslation,
   setCachedTranslation,
 } from '../lib/modelCache';
+import { translateSentenceToSignOffline } from '../lib/signTranslator';
 import { buildWhatsAppUrl, speakText, triggerHapticPulse } from '../lib/speechEngine';
-import type { AppSettings, ConversationTurn, JarvisExplanation, SavedMessage } from '../types';
+import type {
+  AppSettings,
+  ConversationTurn,
+  JarvisExplanation,
+  SavedMessage,
+  SignSystem,
+  SignTranslationResult,
+  WhatsAppContact,
+} from '../types';
 
 interface ListenViewProps {
   isOnline: boolean;
   onlineAiAvailable: boolean;
   settings: AppSettings;
+  contacts: WhatsAppContact[];
   conversation: ConversationTurn[];
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onAddConversationTurn: (
@@ -80,6 +97,7 @@ export const ListenView: React.FC<ListenViewProps> = ({
   isOnline,
   onlineAiAvailable,
   settings,
+  contacts,
   conversation,
   onUpdateSettings,
   onAddConversationTurn,
@@ -98,6 +116,22 @@ export const ListenView: React.FC<ListenViewProps> = ({
   const [jarvisData, setJarvisData] = useState<JarvisExplanation | null>(null);
   const [isJarvisLoading, setIsJarvisLoading] = useState(false);
   const [jarvisError, setJarvisError] = useState('');
+
+  // WhatsApp Incoming Voice Note / Text -> Sign Language + Direct WhatsApp Reply state
+  const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
+  const [whatsappReplyDraft, setWhatsappReplyDraft] = useState('');
+  const [selectedReplyContactId, setSelectedReplyContactId] = useState<string>('');
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const manualInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Free & Instant Voice-to-Sign Language Translator state
+  const [signSystem, setSignSystem] = useState<SignSystem>(() =>
+    settings.partnerLanguageCode.endsWith('-IN') || settings.languageCode.endsWith('-IN') ? 'ISL' : 'ASL'
+  );
+  const [autoConvertToSign, setAutoConvertToSign] = useState(true);
+  const [signTranslation, setSignTranslation] = useState<SignTranslationResult | null>(null);
+  const [isEnhancingSign, setIsEnhancingSign] = useState(false);
+  const signReqIdRef = useRef(0);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -119,6 +153,86 @@ export const ListenView: React.FC<ListenViewProps> = ({
     !settings.strictOfflineMode &&
     onlineAiAvailable &&
     partnerLang.code.split('-')[0] !== myLang.code.split('-')[0];
+
+  const convertSentenceToSign = useCallback(
+    async (sentence: string, overrideSystem?: SignSystem, sourceLangLabel?: string) => {
+      const clean = sentence.trim();
+      if (!clean) return;
+      const targetSys = overrideSystem ?? signSystem;
+      const langLabel = sourceLangLabel ?? partnerLang.name;
+      const reqId = ++signReqIdRef.current;
+
+      // 1) Check instant 0ms local App Cache first (100% free & offline)
+      const cached = getCachedSignTranslation(clean, targetSys);
+      if (cached) {
+        setSignTranslation(cached);
+        setIsEnhancingSign(false);
+        return;
+      }
+
+      // 2) Render instant (< 1ms) offline visual sign sequence immediately so there is zero wait
+      const instantOffline = translateSentenceToSignOffline({
+        sentence: clean,
+        sourceLanguageName: langLabel,
+        signSystem: targetSys,
+      });
+      setSignTranslation(instantOffline);
+
+      // 3) If online AI is enabled, refine full regional-language sentence into native ISL/ASL grammar quickly & cache it
+      const canUseOnlineSign =
+        isOnline &&
+        !settings.strictOfflineMode &&
+        settings.preferredProvider !== 'offline-cache' &&
+        onlineAiAvailable;
+
+      if (!canUseOnlineSign) {
+        setIsEnhancingSign(false);
+        return;
+      }
+
+      setIsEnhancingSign(true);
+      try {
+        const res = await fetch('/api/speech-to-sign', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sentence: clean,
+            sourceLanguageName: langLabel,
+            signSystem: targetSys,
+            provider: settings.preferredProvider,
+          }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as SignTranslationResult;
+        if (signReqIdRef.current === reqId && Array.isArray(data.steps) && data.steps.length > 0) {
+          setCachedSignTranslation(data);
+          setSignTranslation(data);
+        }
+      } catch {
+        // Keep instant offline translation displayed seamlessly
+      } finally {
+        if (signReqIdRef.current === reqId) {
+          setIsEnhancingSign(false);
+        }
+      }
+    },
+    [
+      isOnline,
+      onlineAiAvailable,
+      partnerLang.name,
+      settings.preferredProvider,
+      settings.strictOfflineMode,
+      signSystem,
+    ]
+  );
+
+  const handleChangeSignSystem = (nextSystem: SignSystem) => {
+    setSignSystem(nextSystem);
+    const activeSentence = (signTranslation?.originalSentence || latestFinalCaption || interimCaption).trim();
+    if (activeSentence) {
+      void convertSentenceToSign(activeSentence, nextSystem);
+    }
+  };
 
   const stopAudioMeter = () => {
     if (meterRafRef.current !== null) {
@@ -177,6 +291,11 @@ export const ListenView: React.FC<ListenViewProps> = ({
 
     if (settings.hapticFeedback) {
       triggerHapticPulse(40);
+    }
+
+    // Immediately convert complete spoken/typed sentence into visual Sign Language (ISL/ASL)
+    if (autoConvertToSign) {
+      void convertSentenceToSign(clean, signSystem, partnerLang.name);
     }
 
     if (partnerLang.code.split('-')[0] !== myLang.code.split('-')[0]) {
@@ -333,6 +452,7 @@ export const ListenView: React.FC<ListenViewProps> = ({
 
   const handleQuickReply = (key: CorePhraseKey) => {
     const reply = getLocalizedCorePhrase(key, settings.languageCode);
+    setWhatsappReplyDraft(reply);
     onAddConversationTurn('me', reply, settings.languageCode);
     speakText({
       text: reply,
@@ -340,6 +460,123 @@ export const ListenView: React.FC<ListenViewProps> = ({
       rate: settings.speechRate,
       pitch: settings.speechPitch,
     });
+  };
+
+  const handlePasteWhatsAppText = async () => {
+    setStatusError('');
+    try {
+      if (!navigator.clipboard?.readText) {
+        manualInputRef.current?.focus();
+        setStatusError('Clipboard read is restricted in this browser — paste the WhatsApp message into the box below.');
+        return;
+      }
+      const pasted = (await navigator.clipboard.readText()).trim();
+      if (!pasted) {
+        manualInputRef.current?.focus();
+        setStatusError('Clipboard is empty. Copy a WhatsApp message first, then tap Paste WhatsApp Text.');
+        return;
+      }
+      setManualPartnerInput('');
+      await translateAndRecordPartnerTurn(pasted);
+      setSavedNotice('WhatsApp text converted to Sign Language immediately.');
+      setTimeout(() => setSavedNotice(''), 2800);
+    } catch {
+      manualInputRef.current?.focus();
+      setStatusError('Paste permission was blocked — tap inside the sentence box below and paste the WhatsApp message.');
+    }
+  };
+
+  const handleOpenWhatsAppVoiceNote = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setStatusError('');
+    setSavedNotice('');
+
+    if (file.size > 12 * 1024 * 1024) {
+      setStatusError('Voice note is larger than 12 MB. Please select a shorter WhatsApp voice message.');
+      return;
+    }
+
+    const canTranscribeOnline =
+      isOnline &&
+      !settings.strictOfflineMode &&
+      settings.preferredProvider !== 'offline-cache' &&
+      onlineAiAvailable;
+
+    if (!canTranscribeOnline) {
+      setStatusError(
+        'Voice note audio transcription needs an online connection (disable Offline Lock). You can still paste any WhatsApp text message offline for instant Sign Language.'
+      );
+      return;
+    }
+
+    setIsTranscribingAudio(true);
+    try {
+      const audioDataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Could not read the selected audio file.'));
+        reader.readAsDataURL(file);
+      });
+
+      const res = await fetch('/api/transcribe-audio-to-sign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          audioDataUrl,
+          sourceLanguageName: partnerLang.name,
+          signSystem,
+        }),
+      });
+
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errBody.error || `Voice note translation returned ${res.status}`);
+      }
+
+      const data = (await res.json()) as SignTranslationResult;
+      const transcript = (data.originalSentence || '').trim();
+      if (!transcript) {
+        throw new Error('Could not hear clear speech in that voice note.');
+      }
+
+      setLatestFinalCaption(transcript);
+      setTranslatedCaption(
+        data.englishMeaning && data.englishMeaning.toLowerCase() !== transcript.toLowerCase()
+          ? data.englishMeaning
+          : ''
+      );
+
+      if (Array.isArray(data.steps) && data.steps.length > 0) {
+        setCachedSignTranslation(data);
+        setSignTranslation(data);
+      } else {
+        await convertSentenceToSign(transcript, signSystem, partnerLang.name);
+      }
+
+      if (settings.hapticFeedback) {
+        triggerHapticPulse([30, 35, 30]);
+      }
+
+      onAddConversationTurn(
+        'partner',
+        transcript,
+        partnerLang.code,
+        data.englishMeaning && data.englishMeaning.toLowerCase() !== transcript.toLowerCase()
+          ? data.englishMeaning
+          : undefined
+      );
+
+      setSavedNotice('WhatsApp voice note transcribed and converted into Sign Language.');
+      setTimeout(() => setSavedNotice(''), 3400);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not decode that voice note.';
+      setStatusError(msg);
+    } finally {
+      setIsTranscribingAudio(false);
+    }
   };
 
   const handleSaveCaption = (text: string) => {
@@ -415,6 +652,7 @@ export const ListenView: React.FC<ListenViewProps> = ({
   };
 
   const handleSpeakJarvisReply = (reply: string) => {
+    setWhatsappReplyDraft(reply);
     onAddConversationTurn('me', reply, settings.languageCode);
     speakText({
       text: reply,
@@ -424,6 +662,16 @@ export const ListenView: React.FC<ListenViewProps> = ({
     });
   };
 
+  const selectedReplyContact = useMemo(
+    () => contacts.find((c) => c.id === selectedReplyContactId),
+    [contacts, selectedReplyContactId]
+  );
+
+  const whatsappReplyHref = useMemo(
+    () => buildWhatsAppUrl(whatsappReplyDraft.trim(), selectedReplyContact?.phone),
+    [whatsappReplyDraft, selectedReplyContact]
+  );
+
   const activeDisplayCaption = interimCaption || latestFinalCaption;
 
   return (
@@ -432,14 +680,14 @@ export const ListenView: React.FC<ListenViewProps> = ({
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-200/80 dark:border-slate-800">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50 [text-wrap:balance]">
-            Live Voice-to-Text Captions
+            Live Voice-to-Text & Sign Language Translator
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Visual speech captions and sound alerts for users with impaired hearing, paired with instant spoken replies.
+            Speak any complete sentence in any Indian or world language — converts instantly and free into live captions and visual ISL/ASL Sign Language to show a sign-language person.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <label className="relative inline-flex items-center">
             <Globe className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" aria-hidden="true" />
             <span className="sr-only">Speaker Language</span>
@@ -451,12 +699,19 @@ export const ListenView: React.FC<ListenViewProps> = ({
                   stopListening();
                 }
               }}
-              className="min-h-[44px] pl-9 pr-8 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-900 dark:text-slate-100"
+              className="min-h-[44px] max-w-[260px] pl-9 pr-8 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-900 dark:text-slate-100"
             >
-              <optgroup label="Indian Languages (All 22 Official)">
-                {INDIAN_LANGUAGES.map((lang) => (
+              <optgroup label={`Official Indian Languages (${INDIAN_OFFICIAL_LANGUAGES.length})`}>
+                {INDIAN_OFFICIAL_LANGUAGES.map((lang) => (
                   <option key={lang.code} value={lang.code}>
                     Speaker: {lang.name} — {lang.nativeName}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label={`Regional & Tribal Languages of India (${INDIAN_REGIONAL_LANGUAGES.length})`}>
+                {INDIAN_REGIONAL_LANGUAGES.map((lang) => (
+                  <option key={lang.code} value={lang.code}>
+                    Speaker: {lang.name} — {lang.nativeName}{lang.stateOrArea ? ` (${lang.stateOrArea})` : ''}
                   </option>
                 ))}
               </optgroup>
@@ -472,6 +727,19 @@ export const ListenView: React.FC<ListenViewProps> = ({
 
           <button
             type="button"
+            onClick={() => setAutoConvertToSign((prev) => !prev)}
+            className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+              autoConvertToSign
+                ? 'border-teal-600 bg-teal-50/70 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200'
+                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <Hand className="w-4 h-4" />
+            <span>Voice → Sign: {autoConvertToSign ? 'Auto' : 'Manual'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => onUpdateSettings({ hapticFeedback: !settings.hapticFeedback })}
             className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
               settings.hapticFeedback
@@ -480,7 +748,7 @@ export const ListenView: React.FC<ListenViewProps> = ({
             }`}
           >
             <Vibrate className="w-4 h-4" />
-            <span>Haptic Alert: {settings.hapticFeedback ? 'On' : 'Off'}</span>
+            <span>Haptic: {settings.hapticFeedback ? 'On' : 'Off'}</span>
           </button>
         </div>
       </div>
@@ -493,7 +761,7 @@ export const ListenView: React.FC<ListenViewProps> = ({
             <div className="flex items-center justify-between gap-3">
               <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
                 <span className="font-semibold text-slate-900 dark:text-slate-100">
-                  {isListening ? 'Listening for voice' : 'Microphone paused'}
+                  {isListening ? 'Listening for complete sentence' : 'Microphone paused'}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>{partnerLang.nativeName}</span>
@@ -553,8 +821,8 @@ export const ListenView: React.FC<ListenViewProps> = ({
               ) : (
                 <p className="text-base sm:text-lg text-slate-500 dark:text-slate-400">
                   {isListening
-                    ? 'Waiting for someone to speak nearby...'
-                    : 'Tap Start Live Captions below so spoken words appear here in large, readable text.'}
+                    ? 'Speak naturally in any language — your full sentence will appear here and convert into visual Sign Language automatically...'
+                    : 'Tap Start Listening & Sign below or type a sentence so a sign-language person can immediately see it in ISL/ASL.'}
                 </p>
               )}
             </div>
@@ -573,12 +841,12 @@ export const ListenView: React.FC<ListenViewProps> = ({
           </div>
 
           <div className="space-y-4">
-            {/* Primary Microphone Toggle + Save */}
-            <div className="flex flex-wrap items-center gap-3">
+            {/* Primary Microphone Toggle + Convert to Sign + Jarvis + Save */}
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={isListening ? stopListening : startListening}
-                className={`flex-1 min-w-[200px] min-h-[48px] px-5 rounded-xl font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+                className={`flex-1 min-w-[190px] min-h-[48px] px-5 rounded-xl font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
                   isListening
                     ? 'bg-amber-600 hover:bg-amber-700 text-white'
                     : 'bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white'
@@ -587,14 +855,24 @@ export const ListenView: React.FC<ListenViewProps> = ({
                 {isListening ? (
                   <>
                     <MicOff className="w-4 h-4" />
-                    <span>Stop Live Captions</span>
+                    <span>Stop Listening</span>
                   </>
                 ) : (
                   <>
                     <Mic className="w-4 h-4" />
-                    <span>Start Live Captions</span>
+                    <span>Start Listening & Sign</span>
                   </>
                 )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void convertSentenceToSign(activeDisplayCaption, signSystem, partnerLang.name)}
+                disabled={!activeDisplayCaption}
+                className="min-h-[48px] px-4 rounded-xl border border-teal-600/60 bg-teal-50/70 dark:bg-teal-950/50 hover:bg-teal-100/70 dark:hover:bg-teal-950 text-teal-900 dark:text-teal-200 text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-45 whitespace-nowrap shrink-0"
+              >
+                <Hand className="w-4 h-4" />
+                <span>Show as Sign</span>
               </button>
 
               <button
@@ -615,21 +893,61 @@ export const ListenView: React.FC<ListenViewProps> = ({
                 type="button"
                 onClick={() => handleSaveCaption(translatedCaption || latestFinalCaption)}
                 disabled={!latestFinalCaption}
-                className="min-h-[48px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-2 disabled:opacity-45 whitespace-nowrap shrink-0"
+                className="min-h-[48px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-2 disabled:opacity-45 whitespace-nowrap shrink-0"
               >
                 <BookmarkPlus className="w-4 h-4" />
                 <span>Save</span>
               </button>
             </div>
 
-            {/* Partner Type-to-Caption Fallback (Works 100% Offline in any browser) */}
+            {/* WhatsApp Incoming Voice Note & Text -> Sign Language Bridge */}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <input
+                ref={audioInputRef}
+                type="file"
+                accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav,.aac,.webm"
+                onChange={(e) => void handleOpenWhatsAppVoiceNote(e)}
+                className="hidden"
+                aria-label="Open incoming WhatsApp voice note audio"
+              />
+              <button
+                type="button"
+                onClick={() => audioInputRef.current?.click()}
+                disabled={isTranscribingAudio}
+                className="flex-1 min-w-[190px] min-h-[44px] px-3.5 rounded-xl border border-emerald-600/50 bg-emerald-50/70 dark:bg-emerald-950/35 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 whitespace-nowrap"
+              >
+                {isTranscribingAudio ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span>Reading Voice Note...</span>
+                  </>
+                ) : (
+                  <>
+                    <FileAudio className="w-4 h-4 shrink-0" />
+                    <span>Open WhatsApp Voice Note</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handlePasteWhatsAppText()}
+                className="flex-1 min-w-[175px] min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+              >
+                <ClipboardPaste className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+                <span>Paste WhatsApp Text</span>
+              </button>
+            </div>
+
+            {/* Partner Type-to-Sign & Caption Input (Works 100% Free & Offline in any browser) */}
             <form onSubmit={handlePartnerManualSubmit} className="flex items-center gap-2">
               <input
+                ref={manualInputRef}
                 type="text"
                 value={manualPartnerInput}
                 onChange={(e) => setManualPartnerInput(e.target.value)}
-                placeholder="Or let the other person type here directly (works offline)..."
-                aria-label="Partner text input for captions"
+                placeholder="Or paste / type any WhatsApp message in any language to show in Sign Language..."
+                aria-label="Type or paste a WhatsApp sentence to convert into Sign Language and captions"
                 className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-teal-600"
               />
               <button
@@ -638,29 +956,83 @@ export const ListenView: React.FC<ListenViewProps> = ({
                 className="min-h-[44px] px-4 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-40 whitespace-nowrap shrink-0"
               >
                 <Send className="w-4 h-4" />
-                <span>Show</span>
+                <span>Translate to Sign</span>
               </button>
             </form>
 
-            {/* Instant Spoken Quick Replies for User */}
-            <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
-                Tap to speak a quick reply aloud ({myLang.nativeName}):
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {(['speak_slowly', 'understand', 'yes', 'no', 'thank_you', 'wait'] as CorePhraseKey[]).map(
-                  (key) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => handleQuickReply(key)}
-                      className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-teal-600 bg-slate-50/70 dark:bg-slate-800/60 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 transition-colors"
-                    >
-                      <Volume2 className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
-                      <span>{getLocalizedCorePhrase(key, settings.languageCode)}</span>
-                    </button>
-                  )
+            {/* Instant Spoken Quick Replies + Direct WhatsApp Word Reply */}
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+              <div>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+                  Tap to speak aloud & prepare a WhatsApp word reply ({myLang.nativeName}):
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {(['speak_slowly', 'understand', 'yes', 'no', 'thank_you', 'wait'] as CorePhraseKey[]).map(
+                    (key) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => handleQuickReply(key)}
+                        className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-teal-600 bg-slate-50/70 dark:bg-slate-800/60 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        <Volume2 className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+                        <span>{getLocalizedCorePhrase(key, settings.languageCode)}</span>
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+
+              {/* Direct Sign-to-WhatsApp Word Reply Bar */}
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={whatsappReplyDraft}
+                  onChange={(e) => setWhatsappReplyDraft(e.target.value)}
+                  placeholder="Write or tap a reply to send directly back on WhatsApp..."
+                  aria-label="Reply text to send on WhatsApp"
+                  className="flex-1 min-w-[180px] min-h-[44px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-emerald-600"
+                />
+
+                {contacts.length > 0 && (
+                  <select
+                    value={selectedReplyContactId}
+                    onChange={(e) => setSelectedReplyContactId(e.target.value)}
+                    aria-label="Select WhatsApp contact for reply"
+                    className="min-h-[44px] max-w-[140px] px-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-100 truncate"
+                  >
+                    <option value="">Any WhatsApp</option>
+                    {contacts.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
                 )}
+
+                <a
+                  href={whatsappReplyDraft.trim() ? whatsappReplyHref : '#'}
+                  target={whatsappReplyDraft.trim() ? '_blank' : undefined}
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    if (!whatsappReplyDraft.trim()) {
+                      e.preventDefault();
+                      return;
+                    }
+                    onAddConversationTurn('me', whatsappReplyDraft.trim(), settings.languageCode);
+                  }}
+                  aria-disabled={!whatsappReplyDraft.trim()}
+                  className={`min-h-[44px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+                    whatsappReplyDraft.trim()
+                      ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-400 pointer-events-none'
+                  }`}
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  <span>
+                    Reply on WhatsApp{selectedReplyContact ? ` · ${selectedReplyContact.name}` : ''}
+                  </span>
+                </a>
               </div>
             </div>
           </div>
@@ -696,7 +1068,7 @@ export const ListenView: React.FC<ListenViewProps> = ({
                   No conversation yet
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs">
-                  Lip-read phrases and live partner captions will appear here side by side so you can follow and share the dialogue.
+                  Spoken sentences and lip-read replies appear here side by side. Tap “Show Sign” on any message to display it in ISL/ASL.
                 </p>
               </div>
             ) : (
@@ -734,6 +1106,14 @@ export const ListenView: React.FC<ListenViewProps> = ({
                         minute: '2-digit',
                       })}
                     </span>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={() => void convertSentenceToSign(turn.text, signSystem)}
+                      className="text-teal-700 dark:text-teal-400 hover:underline font-medium"
+                    >
+                      Show Sign
+                    </button>
                   </div>
                 </div>
               ))
@@ -760,6 +1140,14 @@ export const ListenView: React.FC<ListenViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Free & Instant Voice-to-Sign Language Visual Translator (ISL & ASL) */}
+      <SignLanguagePlayer
+        translation={signTranslation}
+        signSystem={signSystem}
+        isEnhancing={isEnhancingSign}
+        onChangeSignSystem={handleChangeSignSystem}
+      />
 
       {/* Jarvis Explain for Heard Speech Captions */}
       <JarvisExplainPanel

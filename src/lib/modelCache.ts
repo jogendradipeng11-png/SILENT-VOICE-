@@ -1,10 +1,11 @@
-import type { JarvisExplanation } from '../types';
+import type { JarvisExplanation, SignSystem, SignTranslationResult } from '../types';
 import { buildOfflineJarvisExplanation } from './jarvisOffline';
 import { getLocalizedCorePhrasebook } from './languages';
 
 const CACHE_STORAGE_KEY = 'silentvoice_local_model_cache_v1';
 const MAX_TRANSLATIONS = 250;
 const MAX_JARVIS = 180;
+const MAX_SIGN_TRANSLATIONS = 160;
 
 export interface CachedTranslation {
   translatedText: string;
@@ -16,6 +17,7 @@ export interface CachedTranslation {
 interface LocalModelCacheStore {
   translations: Record<string, CachedTranslation>;
   jarvis: Record<string, JarvisExplanation & { cachedAt: number }>;
+  signTranslations: Record<string, SignTranslationResult & { cachedAt: number }>;
   hits: number;
   prewarmedLanguages: string[];
 }
@@ -24,6 +26,7 @@ function emptyStore(): LocalModelCacheStore {
   return {
     translations: {},
     jarvis: {},
+    signTranslations: {},
     hits: 0,
     prewarmedLanguages: [],
   };
@@ -37,6 +40,7 @@ function readStore(): LocalModelCacheStore {
     return {
       translations: parsed.translations ?? {},
       jarvis: parsed.jarvis ?? {},
+      signTranslations: parsed.signTranslations ?? {},
       hits: typeof parsed.hits === 'number' ? parsed.hits : 0,
       prewarmedLanguages: Array.isArray(parsed.prewarmedLanguages) ? parsed.prewarmedLanguages : [],
     };
@@ -67,6 +71,10 @@ function makeTranslationKey(text: string, targetLangCode: string): string {
 
 function makeJarvisKey(phrase: string, langCode: string): string {
   return `${langCode.toLowerCase()}::${phrase.trim().toLowerCase()}`;
+}
+
+function makeSignKey(sentence: string, signSystem: SignSystem): string {
+  return `${signSystem}::${sentence.trim().toLowerCase()}`;
 }
 
 export function getCachedTranslation(text: string, targetLangCode: string): CachedTranslation | null {
@@ -126,6 +134,34 @@ export function setCachedJarvisExplanation(explanation: JarvisExplanation): void
   writeStore(store);
 }
 
+export function getCachedSignTranslation(
+  sentence: string,
+  signSystem: SignSystem
+): SignTranslationResult | null {
+  const store = readStore();
+  const key = makeSignKey(sentence, signSystem);
+  const found = store.signTranslations[key];
+  if (!found) return null;
+  store.hits += 1;
+  writeStore(store);
+  return { ...found, fromCache: true };
+}
+
+export function setCachedSignTranslation(result: SignTranslationResult): void {
+  const store = readStore();
+  const key = makeSignKey(result.originalSentence, result.signSystem);
+  store.signTranslations[key] = { ...result, cachedAt: Date.now() };
+
+  const keys = Object.keys(store.signTranslations);
+  if (keys.length > MAX_SIGN_TRANSLATIONS) {
+    keys
+      .sort((a, b) => store.signTranslations[a].cachedAt - store.signTranslations[b].cachedAt)
+      .slice(0, keys.length - MAX_SIGN_TRANSLATIONS)
+      .forEach((k) => delete store.signTranslations[k]);
+  }
+  writeStore(store);
+}
+
 /**
  * Pre-warms the local on-device app cache with offline Jarvis lip-articulation guides
  * and translations for every essential phrase in a chosen Indian or World language.
@@ -175,6 +211,7 @@ export function getLocalCacheStats() {
   return {
     translationCount: Object.keys(store.translations).length,
     jarvisCount: Object.keys(store.jarvis).length,
+    signCount: Object.keys(store.signTranslations).length,
     cacheHits: store.hits,
     prewarmedLanguages: store.prewarmedLanguages,
   };

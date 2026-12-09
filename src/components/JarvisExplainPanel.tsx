@@ -35,7 +35,15 @@ export const JarvisExplainPanel: React.FC<JarvisExplainPanelProps> = ({
       setIsSpeaking(false);
       return;
     }
-    const spokenText = `${explanation.plainMeaning} ${explanation.lipMovementGuide.join(' ')} ${explanation.gestureTip}`;
+    const spokenText = [
+      explanation.plainMeaning,
+      explanation.faceExpressionGuide,
+      explanation.signLanguageGuide,
+      explanation.lipMovementGuide.join(' '),
+      explanation.gestureTip,
+    ]
+      .filter(Boolean)
+      .join(' ');
     speakText({
       text: spokenText,
       languageCode: explanation.languageCode,
@@ -58,11 +66,11 @@ export const JarvisExplainPanel: React.FC<JarvisExplainPanelProps> = ({
           </div>
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Jarvis Explain
+              Jarvis Complete Face, Lip & Sign Explain
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {isLoading
-                ? 'Analyzing lip shapes, pronunciation, and meaning...'
+                ? 'Analyzing complete facial expression, lip shapes, and ISL/ASL signs...'
                 : explanation
                 ? [
                     explanation.fromCache
@@ -76,7 +84,7 @@ export const JarvisExplainPanel: React.FC<JarvisExplainPanelProps> = ({
                       : 'Offline Local Jarvis',
                     explanation.languageName,
                   ].join(' · ')
-                : 'Assistive phrase & lip-reading guide'}
+                : 'Assistive face, lip & sign language guide'}
             </p>
           </div>
         </div>
@@ -121,7 +129,7 @@ export const JarvisExplainPanel: React.FC<JarvisExplainPanelProps> = ({
       {isLoading && (
         <div className="py-6 flex items-center justify-center gap-2.5 text-sm text-slate-600 dark:text-slate-300">
           <Loader2 className="w-4 h-4 animate-spin text-teal-700 dark:text-teal-400" />
-          <span>Jarvis is preparing your lip-movement breakdown and explanation...</span>
+          <span>Jarvis is explaining face expression, lip movement, and sign language...</span>
         </div>
       )}
 
@@ -133,7 +141,7 @@ export const JarvisExplainPanel: React.FC<JarvisExplainPanelProps> = ({
 
       {explanation && !isLoading && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-2 border-t border-slate-100 dark:border-slate-800">
-          {/* Meaning & Pronunciation */}
+          {/* Meaning, Complete Face Expression & Sign Language */}
           <div className="lg:col-span-6 space-y-3">
             <div>
               <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -144,6 +152,28 @@ export const JarvisExplainPanel: React.FC<JarvisExplainPanelProps> = ({
               </p>
             </div>
 
+            {explanation.faceExpressionGuide && (
+              <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800">
+                <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Complete Face Expression
+                </h3>
+                <p className="mt-1 text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
+                  {explanation.faceExpressionGuide}
+                </p>
+              </div>
+            )}
+
+            {explanation.signLanguageGuide && (
+              <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800">
+                <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Sign Language (ISL / ASL)
+                </h3>
+                <p className="mt-1 text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
+                  {explanation.signLanguageGuide}
+                </p>
+              </div>
+            )}
+
             <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800">
               <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                 Pronunciation Guide
@@ -152,18 +182,9 @@ export const JarvisExplainPanel: React.FC<JarvisExplainPanelProps> = ({
                 {explanation.pronunciationGuide}
               </p>
             </div>
-
-            <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800">
-              <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Companion Gesture Tip
-              </h3>
-              <p className="mt-1 text-sm text-slate-700 dark:text-slate-300">
-                {explanation.gestureTip}
-              </p>
-            </div>
           </div>
 
-          {/* Step-by-Step Lip Articulation & Suggested Replies */}
+          {/* Step-by-Step Lip Articulation, Gesture & Suggested Replies */}
           <div className="lg:col-span-6 space-y-4">
             <div>
               <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -179,6 +200,15 @@ export const JarvisExplainPanel: React.FC<JarvisExplainPanelProps> = ({
                   </li>
                 ))}
               </ol>
+            </div>
+
+            <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800">
+              <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Companion Gesture Tip
+              </h3>
+              <p className="mt-1 text-sm text-slate-700 dark:text-slate-300">
+                {explanation.gestureTip}
+              </p>
             </div>
 
             {explanation.suggestedReplies.length > 0 && onSelectReply && (

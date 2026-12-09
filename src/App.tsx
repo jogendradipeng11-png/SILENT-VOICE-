@@ -558,6 +558,7 @@ export default function App() {
             isOnline={isOnline}
             onlineAiAvailable={onlineAiAvailable}
             settings={vault.settings}
+            contacts={vault.contacts}
             conversation={vault.conversation}
             onUpdateSettings={handleUpdateSettings}
             onAddConversationTurn={handleAddConversationTurn}

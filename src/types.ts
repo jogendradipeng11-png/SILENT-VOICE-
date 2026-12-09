@@ -3,13 +3,16 @@ export type NavTab = 'communicate' | 'listen' | 'train' | 'vault';
 export type EngineMode = 'offline' | 'hybrid';
 
 export interface LanguageOption {
-  code: string; // BCP-47 locale e.g. 'en-IN', 'hi-IN', 'ta-IN', 'or-IN'
+  code: string; // BCP-47 locale e.g. 'en-IN', 'hi-IN', 'bho-IN'
   name: string;
   nativeName: string;
-  region: 'indian' | 'world';
+  region: 'indian' | 'indian-regional' | 'world';
+  stateOrArea?: string;
   dir?: 'ltr' | 'rtl';
   /** Fallback BCP-47 voice code if device lacks a dedicated local TTS voice */
   ttsFallback?: string;
+  /** Offline phrasebook base key (e.g. 'hi', 'ta', 'bn', 'or', 'en') */
+  offlineDictKey?: string;
 }
 
 export type AIProviderChoice = 'auto' | 'gemini' | 'grok' | 'local' | 'offline-cache';
@@ -27,12 +30,85 @@ export interface JarvisExplanation {
   languageCode: string;
   plainMeaning: string;
   pronunciationGuide: string;
+  faceExpressionGuide?: string;
+  signLanguageGuide?: string;
   lipMovementGuide: string[];
   gestureTip: string;
   suggestedReplies: string[];
   mode: 'online-jarvis' | 'offline-jarvis';
   providerUsed?: string;
   fromCache?: boolean;
+}
+
+export type SignSystem = 'ISL' | 'ASL';
+
+export type SignPoseKey =
+  | 'namaste'
+  | 'wave'
+  | 'nod_yes'
+  | 'shake_no'
+  | 'drink_water'
+  | 'eat_food'
+  | 'help_lift'
+  | 'thank_you'
+  | 'sorry'
+  | 'pain'
+  | 'doctor'
+  | 'call_phone'
+  | 'wait_palm'
+  | 'come_here'
+  | 'go_away'
+  | 'home'
+  | 'family'
+  | 'understand'
+  | 'speak_slowly'
+  | 'question'
+  | 'point_self'
+  | 'point_you'
+  | 'love_heart'
+  | 'good_thumb'
+  | 'money'
+  | 'restroom'
+  | 'sleep'
+  | 'time_watch'
+  | 'fingerspell'
+  | 'open_explain';
+
+export interface SignStep {
+  gloss: string;
+  spokenWord: string;
+  pose: SignPoseKey;
+  handMotion: string;
+  facialCue: string;
+  fingerspellLetters?: string[];
+}
+
+export interface SignTranslationResult {
+  originalSentence: string;
+  englishMeaning: string;
+  sourceLanguageName: string;
+  signSystem: SignSystem;
+  glossSentence: string;
+  facialGrammarSummary: string;
+  steps: SignStep[];
+  mode: 'online-ai' | 'offline-instant';
+  providerUsed?: string;
+  fromCache?: boolean;
+}
+
+export interface SignVideoAnalysisResult {
+  transcript: string;
+  englishMeaning: string;
+  completeExplanation: string;
+  faceExpression: string;
+  lipMovements: string;
+  signBreakdown: Array<{ sign: string; meaning: string }>;
+  confidence: number;
+  suggestedReplies: string[];
+  languageCode: string;
+  languageName: string;
+  mode: 'online-ai' | 'offline-instant';
+  providerUsed?: string;
 }
 
 export interface LipFrameFeatures {
@@ -42,7 +118,9 @@ export interface LipFrameFeatures {
   verticalMotion: number; // -1..1
   horizontalMotion: number; // -1..1
   frameDiffEnergy: number; // 0..1
-  peripheralMotion: number; // 0..1
+  peripheralMotion: number; // 0..1 (hands / sign language zone)
+  upperFaceMotion: number; // 0..1 (eyebrows / forehead / full face expression)
+  smileRatio: number; // 0..1
   mouthBox: { x: number; y: number; w: number; h: number };
 }
 
@@ -50,8 +128,10 @@ export interface KinematicsSummary {
   avgAperture: number;
   peakAperture: number;
   syllableBursts: number;
-  motionDirection: 'steady' | 'nod' | 'shake' | 'wave';
+  motionDirection: 'steady' | 'nod' | 'shake' | 'wave' | 'sign';
   detectedGesture: string;
+  faceExpression: string;
+  signLanguageCue: string;
   visemeSignature: string;
 }
 
@@ -100,6 +180,9 @@ export interface RecognitionResult {
   transcript: string;
   englishMeaning?: string;
   visemeSequence: string;
+  faceExpression?: string;
+  signLanguage?: string;
+  fastExplanation?: string;
   gesture: string;
   confidence: number;
   alternatives: string[];

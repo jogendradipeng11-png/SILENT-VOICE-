@@ -17,7 +17,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
-import { INDIAN_LANGUAGES, getLanguageByCode } from '../lib/languages';
+import { INDIAN_OFFICIAL_LANGUAGES, getLanguageByCode } from '../lib/languages';
 import {
   clearLocalModelCache,
   getLocalCacheStats,
@@ -102,14 +102,14 @@ export const VaultPrivacyView: React.FC<VaultPrivacyViewProps> = ({
 
   const handlePrewarmAllIndianLanguages = () => {
     let totalAdded = 0;
-    for (const lang of INDIAN_LANGUAGES) {
+    for (const lang of INDIAN_OFFICIAL_LANGUAGES) {
       totalAdded += prewarmLanguageOfflineCache(lang.code);
     }
     setCacheStats(getLocalCacheStats());
     setCacheNotice(
       totalAdded > 0
-        ? `Pre-cached all 22 official Indian languages (${totalAdded} offline Jarvis & phrase entries ready).`
-        : 'All 22 Indian languages are already cached offline.'
+        ? `Pre-cached all 22 official Indian languages (${totalAdded} offline Jarvis & phrase entries ready). Use "Cache ${activeLang.name}" for any regional language.`
+        : 'All 22 official Indian languages are already cached offline.'
     );
   };
 

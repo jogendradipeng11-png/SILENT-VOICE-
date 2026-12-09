@@ -22,6 +22,7 @@ export interface CapturePayload {
   sequence: number[][];
   summary: KinematicsSummary;
   frames: string[]; // JPEG data URLs captured in volatile memory only when requested
+  cameraFacing: 'user' | 'environment';
 }
 
 interface CameraLipStageProps {
@@ -44,11 +45,10 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
   isProcessing = false,
   onCaptureComplete,
   onQuickGestureTrigger,
-  captureDurationMs = 2400,
+  captureDurationMs = 1800,
   actionLabel,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const workCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const snapshotCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -60,7 +60,9 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
   const [cameraError, setCameraError] = useState<string>('');
   const [isCapturing, setIsCapturing] = useState(false);
   const [captureProgress, setCaptureProgress] = useState(0);
-  const [autoReadEnabled, setAutoReadEnabled] = useState(false);
+  // Direct Auto-Check enabled by default in recognize mode for effortless front & back camera tracking
+  const [autoReadEnabled, setAutoReadEnabled] = useState(mode === 'recognize');
+  const [autoDetectingMotion, setAutoDetectingMotion] = useState(false);
 
   const [liveFeatures, setLiveFeatures] = useState<LipFrameFeatures | null>(null);
   const apertureHistoryRef = useRef<number[]>(Array(32).fill(0.15));
@@ -72,7 +74,7 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
   const frameBufferRef = useRef<string[]>([]);
   const lastFrameSnapRef = useRef(0);
 
-  // Hands-free Auto-Read motion tracker
+  // Hands-free Auto-Check motion tracker (lips + full face + sign language hands)
   const autoActiveRef = useRef(false);
   const autoSpeakingStartRef = useRef(0);
   const autoLastEnergyTimeRef = useRef(0);
@@ -90,12 +92,32 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+    autoActiveRef.current = false;
+    setAutoDetectingMotion(false);
     setCameraState('idle');
-    setAutoReadEnabled(false);
   }, []);
+
+  const snapFullFrame = useCallback(
+    (video: HTMLVideoElement) => {
+      const snap = snapshotCanvasRef.current;
+      const sCtx = snap?.getContext('2d');
+      if (!snap || !sCtx) return;
+      sCtx.save();
+      if (facingMode === 'user' && mirrorFrontCamera) {
+        sCtx.translate(snap.width, 0);
+        sCtx.scale(-1, 1);
+      }
+      sCtx.drawImage(video, 0, 0, snap.width, snap.height);
+      sCtx.restore();
+      frameBufferRef.current.push(snap.toDataURL('image/jpeg', 0.66));
+    },
+    [facingMode, mirrorFrontCamera]
+  );
 
   const finishCapture = useCallback(() => {
     capturingRef.current = false;
+    autoActiveRef.current = false;
+    setAutoDetectingMotion(false);
     setIsCapturing(false);
     setCaptureProgress(0);
 
@@ -113,8 +135,9 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
       sequence: normalized,
       summary,
       frames: snappedFrames,
+      cameraFacing: facingMode,
     });
-  }, [onCaptureComplete]);
+  }, [facingMode, onCaptureComplete]);
 
   const startCapture = useCallback(() => {
     if (capturingRef.current || isProcessing) return;
@@ -166,6 +189,9 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
           await video.play();
         }
         setCameraState('active');
+        if (mode === 'recognize') {
+          setAutoReadEnabled(true);
+        }
       } catch (err) {
         setCameraState('error');
         const msg =
@@ -175,7 +201,7 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
         setCameraError(msg);
       }
     },
-    [stopCamera]
+    [mode, stopCamera]
   );
 
   // Stop camera on unmount
@@ -185,7 +211,7 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
     };
   }, [stopCamera]);
 
-  // Real-time local on-device frame processing loop
+  // Real-time local on-device full-frame vision loop (no square overlay boxes)
   useEffect(() => {
     if (cameraState !== 'active') return;
 
@@ -206,12 +232,11 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
 
     const tick = (now: number) => {
       const video = videoRef.current;
-      const overlay = overlayCanvasRef.current;
       const work = workCanvasRef.current;
 
-      if (video && video.readyState >= 2 && work && overlay) {
-        if (now - lastAnalysisTs >= 66) {
-          // ~15 FPS on-device vision saves mobile battery while capturing every syllable
+      if (video && video.readyState >= 2 && work) {
+        if (now - lastAnalysisTs >= 60) {
+          // ~16 FPS fast full-face, lip, and sign-language processing in RAM
           lastAnalysisTs = now;
           const wCtx = work.getContext('2d', { willReadFrequently: true });
           if (wCtx) {
@@ -231,86 +256,20 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
             hist.push(feat.mouthAperture);
             if (hist.length > 32) hist.shift();
 
-            // Draw subtle tracking guide overlay on canvas
-            const oCtx = overlay.getContext('2d');
-            if (oCtx) {
-              const ow = overlay.width;
-              const oh = overlay.height;
-              oCtx.clearRect(0, 0, ow, oh);
-
-              // Subtle mouth alignment zone
-              const rx = ow * 0.25;
-              const ry = oh * 0.36;
-              const rw = ow * 0.5;
-              const rh = oh * 0.44;
-
-              oCtx.strokeStyle = capturingRef.current
-                ? 'rgba(45, 212, 191, 0.95)'
-                : 'rgba(255, 255, 255, 0.45)';
-              oCtx.lineWidth = capturingRef.current ? 2.5 : 1.5;
-              oCtx.setLineDash([8, 6]);
-              oCtx.strokeRect(rx, ry, rw, rh);
-              oCtx.setLineDash([]);
-
-              // Detected lip bounding box
-              const bx = feat.mouthBox.x * ow;
-              const by = feat.mouthBox.y * oh;
-              const bw = feat.mouthBox.w * ow;
-              const bh = feat.mouthBox.h * oh;
-
-              oCtx.strokeStyle = '#2DD4BF';
-              oCtx.lineWidth = 2;
-              oCtx.strokeRect(bx, by, bw, bh);
-
-              // Corner anchor marks
-              const corner = 10;
-              oCtx.strokeStyle = '#FFFFFF';
-              oCtx.lineWidth = 2.5;
-              // Top-left
-              oCtx.beginPath();
-              oCtx.moveTo(rx, ry + corner);
-              oCtx.lineTo(rx, ry);
-              oCtx.lineTo(rx + corner, ry);
-              // Top-right
-              oCtx.moveTo(rx + rw - corner, ry);
-              oCtx.lineTo(rx + rw, ry);
-              oCtx.lineTo(rx + rw, ry + corner);
-              // Bottom-left
-              oCtx.moveTo(rx, ry + rh - corner);
-              oCtx.lineTo(rx, ry + rh);
-              oCtx.lineTo(rx + corner, ry + rh);
-              // Bottom-right
-              oCtx.moveTo(rx + rw - corner, ry + rh);
-              oCtx.lineTo(rx + rw, ry + rh);
-              oCtx.lineTo(rx + rw, ry + rh - corner);
-              oCtx.stroke();
-            }
-
-            // Record sequence during active burst capture
+            // Record sequence during manual burst capture
             if (capturingRef.current) {
               seqBufferRef.current.push(featureToVector(feat));
               const elapsed = now - captureStartRef.current;
               setCaptureProgress(Math.min(100, Math.round((elapsed / captureDurationMs) * 100)));
 
-              // Capture up to 4 lightweight keyframes in RAM only when Online AI Boost is requested
+              // Capture up to 4 full-frame keyframes (complete face + lips + sign hands) for Online AI
               if (
                 captureFramesForOnline &&
                 frameBufferRef.current.length < 4 &&
                 now - lastFrameSnapRef.current >= captureDurationMs / 4.2
               ) {
                 lastFrameSnapRef.current = now;
-                const snap = snapshotCanvasRef.current;
-                const sCtx = snap?.getContext('2d');
-                if (snap && sCtx) {
-                  sCtx.save();
-                  if (facingMode === 'user' && mirrorFrontCamera) {
-                    sCtx.translate(snap.width, 0);
-                    sCtx.scale(-1, 1);
-                  }
-                  sCtx.drawImage(video, 0, 0, snap.width, snap.height);
-                  sCtx.restore();
-                  frameBufferRef.current.push(snap.toDataURL('image/jpeg', 0.68));
-                }
+                snapFullFrame(video);
               }
 
               if (elapsed >= captureDurationMs) {
@@ -322,12 +281,17 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
               !isProcessing &&
               now > autoCooldownUntilRef.current
             ) {
-              // Hands-free articulation trigger: starts when lips move, finishes on pause
-              const activeMotion = feat.frameDiffEnergy > 0.14 || feat.peripheralMotion > 0.2;
+              // Direct Auto-Check: detects lip articulation, facial expressions, OR ISL/ASL hand signs on either camera
+              const activeMotion =
+                feat.frameDiffEnergy > 0.12 ||
+                feat.peripheralMotion > 0.16 ||
+                feat.upperFaceMotion > 0.17;
+
               if (activeMotion) {
                 if (!autoActiveRef.current) {
                   autoActiveRef.current = true;
                   autoSpeakingStartRef.current = now;
+                  setAutoDetectingMotion(true);
                   seqBufferRef.current = [];
                   frameBufferRef.current = [];
                   lastFrameSnapRef.current = 0;
@@ -338,25 +302,31 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
                 if (
                   captureFramesForOnline &&
                   frameBufferRef.current.length < 4 &&
-                  now - lastFrameSnapRef.current >= 450
+                  now - lastFrameSnapRef.current >= 380
                 ) {
                   lastFrameSnapRef.current = now;
-                  const snap = snapshotCanvasRef.current;
-                  const sCtx = snap?.getContext('2d');
-                  if (snap && sCtx) {
-                    sCtx.drawImage(video, 0, 0, snap.width, snap.height);
-                    frameBufferRef.current.push(snap.toDataURL('image/jpeg', 0.65));
-                  }
+                  snapFullFrame(video);
+                }
+
+                // Auto-complete rapidly during continuous signing or speaking so explain & speak feels instant
+                const speechDuration = now - autoSpeakingStartRef.current;
+                if (speechDuration >= 1850) {
+                  autoActiveRef.current = false;
+                  setAutoDetectingMotion(false);
+                  autoCooldownUntilRef.current = now + 1300;
+                  finishCapture();
                 }
               } else if (autoActiveRef.current) {
                 const silenceDuration = now - autoLastEnergyTimeRef.current;
                 const speechDuration = now - autoSpeakingStartRef.current;
-                if (silenceDuration > 650 && speechDuration > 550) {
+                if (silenceDuration > 450 && speechDuration > 400) {
                   autoActiveRef.current = false;
-                  autoCooldownUntilRef.current = now + 2000;
+                  setAutoDetectingMotion(false);
+                  autoCooldownUntilRef.current = now + 1300;
                   finishCapture();
-                } else if (silenceDuration > 650) {
+                } else if (silenceDuration > 480) {
                   autoActiveRef.current = false;
+                  setAutoDetectingMotion(false);
                   seqBufferRef.current = [];
                   frameBufferRef.current = [];
                 }
@@ -383,6 +353,7 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
     isProcessing,
     mirrorFrontCamera,
     mode,
+    snapFullFrame,
   ]);
 
   const handleFlipCamera = () => {
@@ -393,7 +364,7 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
     }
   };
 
-  // Synthetic realistic kinematic waveform generator when user uses Practice/No-Camera Pad
+  // Synthetic realistic 9-dim kinematic waveform generator for Practice/No-Camera Pad
   const handleSimulatedLipSample = (
     key: 'hello' | 'yes' | 'no' | 'water' | 'help' | 'wait'
   ) => {
@@ -408,14 +379,17 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
       const width = key === 'yes' ? 0.68 : key === 'no' ? 0.34 : 0.5;
       const vy = key === 'yes' ? Math.sin(t * Math.PI * 4) * 0.28 : 0.02;
       const vx = key === 'no' ? Math.sin(t * Math.PI * 4) * 0.28 : 0.02;
-      const periph = key === 'hello' || key === 'wait' ? 0.32 : 0.04;
+      const periph = key === 'hello' || key === 'wait' || key === 'help' ? 0.32 : 0.06;
       const energy = Math.abs(Math.cos(t * Math.PI * 3)) * 0.28;
-      return [ap, width, 0.44, vy, vx, energy, periph];
+      const upperFace = key === 'help' ? 0.36 : 0.14;
+      const smile = key === 'hello' || key === 'yes' ? 0.68 : 0.42;
+      return [ap, width, 0.44, vy, vx, energy, periph, upperFace, smile];
     });
     onCaptureComplete({
       sequence: seq,
       summary: summarizeKinematics(seq),
       frames: [],
+      cameraFacing: facingMode,
     });
   };
 
@@ -429,7 +403,7 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
 
   return (
     <div className="flex flex-col h-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 overflow-hidden">
-      {/* Camera Viewport */}
+      {/* Unobstructed Full-Frame Camera Viewport (no square tracking lines) */}
       <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] bg-slate-950 overflow-hidden">
         <video
           ref={videoRef}
@@ -439,12 +413,6 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
             cameraState === 'active' ? 'opacity-100' : 'opacity-0'
           } ${facingMode === 'user' && mirrorFrontCamera ? '-scale-x-100' : ''}`}
         />
-        <canvas
-          ref={overlayCanvasRef}
-          width={640}
-          height={400}
-          className="absolute inset-0 w-full h-full pointer-events-none"
-        />
 
         {/* Top camera metadata scrim */}
         {cameraState === 'active' && (
@@ -453,11 +421,15 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
               <span>{facingMode === 'user' ? 'Front Camera' : 'Back Camera'}</span>
               <span aria-hidden="true" className="text-white/50">·</span>
               <span>
-                {isCapturing
-                  ? `Reading lips ${captureProgress}%`
+                {isProcessing
+                  ? 'Explaining & speaking...'
+                  : isCapturing
+                  ? `Reading face, lips & signs ${captureProgress}%`
+                  : autoDetectingMotion
+                  ? 'Auto-reading movement...'
                   : autoReadEnabled
-                  ? 'Hands-Free Auto-Read'
-                  : 'Align lips inside frame'}
+                  ? 'Auto-Check On (Face · Lips · Sign)'
+                  : 'Ready — tap Read or turn Auto-Check on'}
               </span>
             </div>
 
@@ -507,12 +479,12 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
                 ? 'Starting Camera...'
                 : cameraState === 'error'
                 ? 'Camera Unavailable'
-                : 'Ready to Read Lips & Gestures'}
+                : 'Auto-Check Face, Lips & Sign Language'}
             </h3>
             <p className="mt-1.5 text-sm text-slate-300 max-w-md leading-relaxed">
               {cameraState === 'error'
                 ? cameraError
-                : 'Use your front camera for self-communication or switch to the back camera to read someone else’s lips. Video is processed in memory and never saved.'}
+                : 'Front and back cameras automatically detect complete facial expressions, lip movements, and sign language (ISL & ASL) with fast explanation and voice output. Video stays in memory and is never saved.'}
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
               <button
@@ -555,7 +527,7 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
                 {isProcessing ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Interpreting...</span>
+                    <span>Explaining & Speaking...</span>
                   </>
                 ) : isCapturing ? (
                   <>
@@ -565,7 +537,7 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
                 ) : (
                   <>
                     <Play className="w-4 h-4 fill-current" />
-                    <span>{actionLabel ?? 'Read Lip Movement (2.4s)'}</span>
+                    <span>{actionLabel ?? 'Read Face, Lips & Signs (1.8s)'}</span>
                   </>
                 )}
               </button>
@@ -581,7 +553,7 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
                   }`}
                 >
                   <Radio className="w-4 h-4" />
-                  <span>{autoReadEnabled ? 'Auto-Read On' : 'Auto-Read'}</span>
+                  <span>{autoReadEnabled ? 'Auto-Check On' : 'Auto-Check Off'}</span>
                 </button>
               )}
 
@@ -627,7 +599,7 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
               <div className="flex items-center justify-between gap-2 mb-2.5">
                 <span className="text-xs font-medium text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
                   <Hand className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Quick Gesture & Viseme Pad (works with or without camera)</span>
+                  <span>Quick Sign, Face & Lip Pad (works with or without camera)</span>
                 </span>
               </div>
               <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
@@ -636,9 +608,9 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
                     { key: 'hello', label: 'Wave · Hello' },
                     { key: 'yes', label: 'Nod · Yes' },
                     { key: 'no', label: 'Shake · No' },
-                    { key: 'water', label: 'Lip · Water' },
-                    { key: 'help', label: 'Palm · Help' },
-                    { key: 'wait', label: 'Hold · Wait' },
+                    { key: 'water', label: 'Sign · Water' },
+                    { key: 'help', label: 'Sign · Help' },
+                    { key: 'wait', label: 'Palm · Wait' },
                   ] as const
                 ).map((item) => (
                   <button
@@ -655,18 +627,22 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
           )}
         </div>
 
-        {/* Clean unboxed live kinematic telemetry */}
+        {/* Clean unboxed full-frame kinematic status */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
           <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
             <span>
-              Mouth aperture {liveFeatures ? `${Math.round(liveFeatures.mouthAperture * 100)}%` : '—'}
+              Lips {liveFeatures ? `${Math.round(liveFeatures.mouthAperture * 100)}%` : '—'}
             </span>
             <span aria-hidden="true">·</span>
             <span>
-              Motion {liveFeatures ? `${Math.round(liveFeatures.frameDiffEnergy * 100)}%` : '—'}
+              Face {liveFeatures ? `${Math.round(liveFeatures.upperFaceMotion * 100)}%` : '—'}
             </span>
             <span aria-hidden="true">·</span>
-            <span>Zero-retention RAM processing</span>
+            <span>
+              Sign hands {liveFeatures ? `${Math.round(liveFeatures.peripheralMotion * 100)}%` : '—'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-sans">Auto full-frame · RAM only</span>
           </div>
         </div>
       </div>

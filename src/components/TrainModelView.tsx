@@ -4,7 +4,8 @@ import { CameraLipStage, type CapturePayload } from './CameraLipStage';
 import { JarvisExplainPanel } from './JarvisExplainPanel';
 import {
   GLOBAL_LANGUAGES,
-  INDIAN_LANGUAGES,
+  INDIAN_OFFICIAL_LANGUAGES,
+  INDIAN_REGIONAL_LANGUAGES,
   getLanguageByCode,
   getLocalizedCorePhrasebook,
 } from '../lib/languages';
@@ -180,10 +181,17 @@ export const TrainModelView: React.FC<TrainModelViewProps> = ({
               }}
               className="min-h-[42px] pl-9 pr-7 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-slate-100"
             >
-              <optgroup label="Indian Languages (All 22 Official)">
-                {INDIAN_LANGUAGES.map((lang) => (
+              <optgroup label={`Official Indian Languages (${INDIAN_OFFICIAL_LANGUAGES.length})`}>
+                {INDIAN_OFFICIAL_LANGUAGES.map((lang) => (
                   <option key={lang.code} value={lang.code}>
                     {lang.name} — {lang.nativeName}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label={`Regional & Tribal Languages of India (${INDIAN_REGIONAL_LANGUAGES.length})`}>
+                {INDIAN_REGIONAL_LANGUAGES.map((lang) => (
+                  <option key={lang.code} value={lang.code}>
+                    {lang.name} — {lang.nativeName}{lang.stateOrArea ? ` (${lang.stateOrArea})` : ''}
                   </option>
                 ))}
               </optgroup>

@@ -8,7 +8,7 @@ const app = express();
 
 // Trust Render / reverse-proxy headers (HTTPS termination, X-Forwarded-For)
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '12mb' }));
+app.use(express.json({ limit: '25mb' }));
 
 type RequestedProvider = 'auto' | 'gemini' | 'grok' | 'local';
 type ResolvedProvider = 'gemini' | 'grok' | 'local';
@@ -202,6 +202,7 @@ interface LipReadRequestBody {
   frames?: unknown;
   targetLanguage?: string;
   languageName?: string;
+  cameraFacing?: unknown;
   provider?: unknown;
   userLearnedPhrases?: unknown;
   recentHistory?: unknown;
@@ -211,6 +212,8 @@ interface LipReadRequestBody {
     motionDirection?: string;
     syllableBursts?: number;
     detectedGesture?: string;
+    faceExpression?: string;
+    signLanguageCue?: string;
   };
 }
 
@@ -218,12 +221,13 @@ app.post('/api/lip-read', async (req, res) => {
   try {
     const body = req.body as LipReadRequestBody;
     const rawFrames = Array.isArray(body.frames) ? body.frames : [];
-    const targetLanguage = typeof body.targetLanguage === 'string' ? body.targetLanguage.slice(0, 20) : 'en-IN';
-    const languageName = typeof body.languageName === 'string' ? body.languageName.slice(0, 60) : 'English';
+    const targetLanguage = typeof body.targetLanguage === 'string' ? body.targetLanguage.slice(0, 24) : 'en-IN';
+    const languageName = typeof body.languageName === 'string' ? body.languageName.slice(0, 80) : 'English';
+    const cameraFacing = body.cameraFacing === 'environment' ? 'back camera (reading another person)' : 'front camera (self-communication)';
     const requestedProvider = normalizeProvider(body.provider);
 
     if (rawFrames.length === 0 || rawFrames.length > 6) {
-      res.status(400).json({ error: 'Provide between 1 and 6 camera frames for lip and gesture analysis.' });
+      res.status(400).json({ error: 'Provide between 1 and 6 camera frames for face, lip, and sign language analysis.' });
       return;
     }
 
@@ -257,16 +261,25 @@ app.post('/api/lip-read', async (req, res) => {
     const kin = body.detectedKinematics ?? {};
 
     const promptText = [
-      'You are an assistive visual speech (lip-reading) and gesture recognition engine helping a person who cannot speak or write communicate in real time across all 22 official Indian languages (Hindi, Assamese, Bengali, Bodo, Dogri, Gujarati, Kannada, Kashmiri, Konkani, Maithili, Malayalam, Manipuri/Meitei, Marathi, Nepali, Odia, Punjabi, Sanskrit, Santali, Sindhi, Tamil, Telugu, Urdu) and all world languages.',
-      `Analyze the ${imageParts.length} chronological camera frames showing mouth/lip shapes, facial expressions, and any hand/head gestures.`,
-      `Output the most likely intended phrase in ${languageName} (locale ${targetLanguage}) using its authentic native script.`,
+      'You are an ultra-fast assistive visual speech (lip-reading), complete facial expression, and Sign Language (Indian Sign Language ISL & American Sign Language ASL) interpreter helping a person who cannot speak or write communicate in real time across ALL 200+ languages of India (all 22 Eighth Schedule official languages plus regional/state/tribal languages like Bhojpuri, Rajasthani, Haryanvi, Tulu, Kodava, Khasi, Mizo, Garo, Gondi, Bhili, Chhattisgarhi, Awadhi, Nagamese, Ladakhi, etc.) and all world languages.',
+      `Camera source: ${cameraFacing}. Analyze the ${imageParts.length} chronological full-frame images examining: (1) lip & mouth shapes, (2) complete facial expression (eyes, eyebrows, cheeks, emotion, urgency/pain/smile), and (3) hand/arm Sign Language (ISL & ASL handshapes, finger positions, palm orientation, and cultural gestures).`,
+      `Output the most likely intended phrase in ${languageName} (locale ${targetLanguage}) using its authentic native script (or natural local spelling if Latin-written).`,
       learnedPhrases.length > 0
-        ? `The user frequently uses these personally trained phrases (strongly prioritize matching these if lip shapes or gestures align): ${learnedPhrases.join(' | ')}`
+        ? `User's personally trained phrases (strongly prioritize matching if lips/signs align): ${learnedPhrases.join(' | ')}`
         : '',
       recentHistory.length > 0 ? `Recent conversation context: ${recentHistory.join(' ; ')}` : '',
-      `Measured on-device kinematics during capture: average mouth aperture=${Number(kin.avgAperture ?? 0).toFixed(2)}, peak aperture=${Number(kin.peakAperture ?? 0).toFixed(2)}, syllable bursts=${Number(kin.syllableBursts ?? 0)}, head/hand motion=${String(kin.motionDirection ?? 'steady')}, local gesture cue=${String(kin.detectedGesture ?? 'None')}.`,
-      'Recognize both global and Indian gestures (e.g., joined palms Namaste, head nod/wobble for yes, head shake for no, wave, open palm stop, drinking cup gesture for water, pointing for pain/help).',
-      'Return strict JSON with keys: transcript (string), englishMeaning (string), visemeSequence (string), gesture (string), confidence (integer 0-100), alternatives (array of 3 strings).',
+      `Measured on-device kinematics: avgAperture=${Number(kin.avgAperture ?? 0).toFixed(2)}, peakAperture=${Number(kin.peakAperture ?? 0).toFixed(2)}, syllables=${Number(kin.syllableBursts ?? 0)}, motion=${String(kin.motionDirection ?? 'steady')}, gesture=${String(kin.detectedGesture ?? 'None')}, faceCue=${String(kin.faceExpression ?? 'Neutral')}, signCue=${String(kin.signLanguageCue ?? 'None')}.`,
+      'Recognize ISL & ASL signs (e.g., water cup/W-chin, help fist-on-palm, thank you chin-out, food fingers-to-mouth, pain pointing/grimace, yes nod/fist-nod, no head-shake/index-middle-tap, namaste joined palms, stop/wait raised palm, family/phone handshape) combined with full facial expression and lip shapes.',
+      'Return strict JSON with keys:',
+      '- transcript (string): natural phrase in target language',
+      '- englishMeaning (string): concise English meaning',
+      '- visemeSequence (string): concise observed lip movement cue',
+      '- faceExpression (string): concise complete facial expression description (eyes, eyebrows, emotion/tone)',
+      '- signLanguage (string): concise ISL/ASL hand sign or gesture recognized (or "None")',
+      '- gesture (string): short gesture summary',
+      '- fastExplanation (string): 1 short, warm, clear sentence explaining the combined face expression, lip movement, and sign meaning for instant fast read-aloud',
+      '- confidence (integer 0-100)',
+      '- alternatives (array of 3 short alternative phrases in target language)',
     ]
       .filter(Boolean)
       .join('\n');
@@ -288,11 +301,24 @@ app.post('/api/lip-read', async (req, res) => {
                 transcript: { type: Type.STRING },
                 englishMeaning: { type: Type.STRING },
                 visemeSequence: { type: Type.STRING },
+                faceExpression: { type: Type.STRING },
+                signLanguage: { type: Type.STRING },
                 gesture: { type: Type.STRING },
+                fastExplanation: { type: Type.STRING },
                 confidence: { type: Type.INTEGER },
                 alternatives: { type: Type.ARRAY, items: { type: Type.STRING } },
               },
-              required: ['transcript', 'englishMeaning', 'visemeSequence', 'gesture', 'confidence', 'alternatives'],
+              required: [
+                'transcript',
+                'englishMeaning',
+                'visemeSequence',
+                'faceExpression',
+                'signLanguage',
+                'gesture',
+                'fastExplanation',
+                'confidence',
+                'alternatives',
+              ],
             },
           },
         });
@@ -304,7 +330,7 @@ app.post('/api/lip-read', async (req, res) => {
           endpointUrl: 'https://api.x.ai/v1/chat/completions',
           apiKey: getGrokApiKey(),
           model: process.env.GROK_VISION_MODEL?.trim() || 'grok-2-vision-1212',
-          systemPrompt: 'You are an assistive lip-reading and gesture JSON API. Always respond with valid JSON only.',
+          systemPrompt: 'You are a fast assistive lip-reading, complete facial expression, and ISL/ASL sign language JSON API. Always respond with valid JSON only.',
           userPrompt: promptText,
           imageDataUrls: validDataUrls,
         });
@@ -316,7 +342,7 @@ app.post('/api/lip-read', async (req, res) => {
         endpointUrl: `${localBase}/chat/completions`,
         apiKey: process.env.LOCAL_MODEL_API_KEY?.trim() || undefined,
         model: process.env.LOCAL_MODEL_NAME?.trim() || 'llama3.2-vision',
-        systemPrompt: 'You are an assistive lip-reading and gesture JSON API. Always respond with valid JSON only.',
+        systemPrompt: 'You are a fast assistive lip-reading, complete facial expression, and ISL/ASL sign language JSON API. Always respond with valid JSON only.',
         userPrompt: promptText,
         imageDataUrls: validDataUrls,
       });
@@ -341,6 +367,8 @@ app.post('/api/jarvis-explain', async (req, res) => {
       languageName,
       visemeSequence,
       gesture,
+      faceExpression,
+      signLanguage,
       contextMode,
       provider,
     } = req.body as {
@@ -349,6 +377,8 @@ app.post('/api/jarvis-explain', async (req, res) => {
       languageName?: string;
       visemeSequence?: string;
       gesture?: string;
+      faceExpression?: string;
+      signLanguage?: string;
       contextMode?: 'lip-output' | 'heard-caption' | 'training';
       provider?: unknown;
     };
@@ -359,26 +389,32 @@ app.post('/api/jarvis-explain', async (req, res) => {
     }
 
     const cleanPhrase = phrase.trim().slice(0, 600);
-    const langName = typeof languageName === 'string' ? languageName.slice(0, 60) : 'English';
-    const langCode = typeof languageCode === 'string' ? languageCode.slice(0, 20) : 'en-IN';
+    const langName = typeof languageName === 'string' ? languageName.slice(0, 80) : 'English';
+    const langCode = typeof languageCode === 'string' ? languageCode.slice(0, 24) : 'en-IN';
     const visemeInfo = typeof visemeSequence === 'string' ? visemeSequence.slice(0, 200) : '';
     const gestureInfo = typeof gesture === 'string' ? gesture.slice(0, 120) : '';
+    const faceInfo = typeof faceExpression === 'string' ? faceExpression.slice(0, 160) : '';
+    const signInfo = typeof signLanguage === 'string' ? signLanguage.slice(0, 160) : '';
     const modeLabel = contextMode ?? 'lip-output';
     const requestedProvider = normalizeProvider(provider);
 
     const prompt = [
-      'You are Jarvis, a calm, articulate, empathetic assistive communication guide built into SilentVoice for people who communicate by lip-reading and gestures across all 22 Indian languages and world languages.',
-      `Context: ${modeLabel === 'heard-caption' ? 'Someone nearby just spoke this phrase and the hearing-impaired user wants Jarvis to explain it clearly and suggest replies.' : modeLabel === 'training' ? 'The user is training their personal lip-reading model on this phrase and wants clear lip-shape coaching.' : 'The user just mouthed or selected this phrase and wants Jarvis to explain its meaning, lip articulation, and pronunciation clearly.'}`,
+      'You are Jarvis, a fast, calm, empathetic assistive communication guide built into SilentVoice for people who communicate via complete facial expressions, lip-reading, and Sign Language (ISL & ASL) across ALL 200+ Indian languages and all world languages.',
+      `Context: ${modeLabel === 'heard-caption' ? 'Someone nearby just spoke this phrase and the hearing-impaired user wants Jarvis to explain it clearly and suggest replies.' : modeLabel === 'training' ? 'The user is training their personal lip, face, and sign model on this phrase and wants clear coaching.' : 'The user just mouthed, expressed, or signed this phrase and wants Jarvis to explain its full meaning, complete face expression, lip movement, and sign language clearly.'}`,
       `Phrase: "${cleanPhrase}"`,
       `Target Language: ${langName} (${langCode})`,
-      visemeInfo ? `Observed Lip Viseme Cue: ${visemeInfo}` : '',
+      visemeInfo ? `Observed Lip Movement: ${visemeInfo}` : '',
+      faceInfo ? `Observed Complete Face Expression: ${faceInfo}` : '',
+      signInfo && signInfo !== 'None' ? `Observed Sign Language (ISL/ASL): ${signInfo}` : '',
       gestureInfo && gestureInfo !== 'None' ? `Observed Gesture: ${gestureInfo}` : '',
       'Return strict JSON with keys:',
       '1) plainMeaning (string): Clear, simple explanation of what this phrase communicates.',
       '2) pronunciationGuide (string): Easy-to-read Latin syllable pronunciation guide.',
-      '3) lipMovementGuide (array of 3 strings): 3 concise step-by-step mouth/lip shapes (visemes) for lip-reading.',
-      '4) gestureTip (string): One practical hand or head gesture tip.',
-      `5) suggestedReplies (array of 3 strings): 3 short natural follow-up replies in ${langName} (native script).`,
+      '3) faceExpressionGuide (string): Complete face explanation covering eyes, eyebrows, cheeks, and emotional tone.',
+      '4) signLanguageGuide (string): Clear Indian Sign Language (ISL) and ASL hand-sign explanation for this phrase.',
+      '5) lipMovementGuide (array of 3 strings): 3 concise step-by-step mouth/lip shapes (visemes) for lip-reading.',
+      '6) gestureTip (string): One practical companion gesture tip.',
+      `7) suggestedReplies (array of 3 strings): 3 short natural follow-up replies in ${langName}.`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -397,6 +433,8 @@ app.post('/api/jarvis-explain', async (req, res) => {
               properties: {
                 plainMeaning: { type: Type.STRING },
                 pronunciationGuide: { type: Type.STRING },
+                faceExpressionGuide: { type: Type.STRING },
+                signLanguageGuide: { type: Type.STRING },
                 lipMovementGuide: { type: Type.ARRAY, items: { type: Type.STRING } },
                 gestureTip: { type: Type.STRING },
                 suggestedReplies: { type: Type.ARRAY, items: { type: Type.STRING } },
@@ -404,6 +442,8 @@ app.post('/api/jarvis-explain', async (req, res) => {
               required: [
                 'plainMeaning',
                 'pronunciationGuide',
+                'faceExpressionGuide',
+                'signLanguageGuide',
                 'lipMovementGuide',
                 'gestureTip',
                 'suggestedReplies',
@@ -419,7 +459,7 @@ app.post('/api/jarvis-explain', async (req, res) => {
           endpointUrl: 'https://api.x.ai/v1/chat/completions',
           apiKey: getGrokApiKey(),
           model: process.env.GROK_TEXT_MODEL?.trim() || 'grok-3-mini',
-          systemPrompt: 'You are Jarvis, an empathetic assistive communication guide. Respond with strict JSON only.',
+          systemPrompt: 'You are Jarvis, a fast assistive communication guide for face, lips, and sign language. Respond with strict JSON only.',
           userPrompt: prompt,
         });
       }
@@ -430,7 +470,7 @@ app.post('/api/jarvis-explain', async (req, res) => {
         endpointUrl: `${localBase}/chat/completions`,
         apiKey: process.env.LOCAL_MODEL_API_KEY?.trim() || undefined,
         model: process.env.LOCAL_MODEL_NAME?.trim() || 'llama3.2-vision',
-        systemPrompt: 'You are Jarvis, an empathetic assistive communication guide. Respond with strict JSON only.',
+        systemPrompt: 'You are Jarvis, a fast assistive communication guide for face, lips, and sign language. Respond with strict JSON only.',
         userPrompt: prompt,
       });
     });
@@ -522,6 +562,456 @@ app.post('/api/translate', async (req, res) => {
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Translation request failed.';
+    const status = message.includes('not configured') ? 503 : 500;
+    res.status(status).json({ error: message });
+  }
+});
+
+const ALLOWED_SIGN_POSES = [
+  'namaste',
+  'wave',
+  'nod_yes',
+  'shake_no',
+  'drink_water',
+  'eat_food',
+  'help_lift',
+  'thank_you',
+  'sorry',
+  'pain',
+  'doctor',
+  'call_phone',
+  'wait_palm',
+  'come_here',
+  'go_away',
+  'home',
+  'family',
+  'understand',
+  'speak_slowly',
+  'question',
+  'point_self',
+  'point_you',
+  'love_heart',
+  'good_thumb',
+  'money',
+  'restroom',
+  'sleep',
+  'time_watch',
+  'fingerspell',
+  'open_explain',
+] as const;
+
+app.post('/api/speech-to-sign', async (req, res) => {
+  try {
+    const { sentence, sourceLanguageName, signSystem, provider } = req.body as {
+      sentence?: string;
+      sourceLanguageName?: string;
+      signSystem?: string;
+      provider?: unknown;
+    };
+
+    if (!sentence || typeof sentence !== 'string' || sentence.trim().length === 0) {
+      res.status(400).json({ error: 'Provide a sentence to convert into Sign Language.' });
+      return;
+    }
+
+    const cleanSentence = sentence.trim().slice(0, 600);
+    const srcLang = typeof sourceLanguageName === 'string' ? sourceLanguageName.slice(0, 80) : 'Any Language';
+    const targetSignSystem = signSystem === 'ASL' ? 'ASL' : 'ISL';
+    const requestedProvider = normalizeProvider(provider);
+
+    const prompt = [
+      `You are an ultra-fast ${targetSignSystem === 'ISL' ? 'Indian Sign Language (ISL)' : 'American Sign Language (ASL)'} translator helping a hearing person who does not know sign language communicate clearly with a deaf / sign-language person.`,
+      `Input sentence in ${srcLang}: "${cleanSentence}"`,
+      `Convert the complete sentence into natural ${targetSignSystem} grammar order (Topic-Comment / SOV order for ISL, clear visual glosses for ASL) so a sign-language person understands immediately.`,
+      `Each step MUST pick the closest visual pose from this exact list: ${ALLOWED_SIGN_POSES.join(', ')}.`,
+      'Return strict JSON with keys:',
+      '- englishMeaning (string): Clear plain English translation of the complete sentence.',
+      '- glossSentence (string): Concise uppercase gloss sequence separated by " → ".',
+      '- facialGrammarSummary (string): One short sentence describing the overall facial expression (eyebrows, eyes, head tilt) for the sentence.',
+      '- steps (array of 1 to 10 objects), each with:',
+      '  - gloss (string): Short uppercase sign gloss label (e.g., "WATER", "YOU", "WANT", "QUESTION?").',
+      '  - spokenWord (string): Corresponding word/phrase from the sentence.',
+      `  - pose (string): Exact pose key from the allowed list above.`,
+      `  - handMotion (string): Clear 1-sentence instruction showing how the hands move in ${targetSignSystem}.`,
+      '  - facialCue (string): Short facial expression cue for that sign.',
+      '  - fingerspellLetters (array of strings): Only if pose is "fingerspell" (e.g. a name), list the uppercase letters; otherwise empty array [].',
+    ].join('\n');
+
+    const { data, providerUsed } = await runWithProviderFallback(requestedProvider, async (prov) => {
+      if (prov === 'gemini') {
+        const ai = getGeminiClient();
+        const response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                englishMeaning: { type: Type.STRING },
+                glossSentence: { type: Type.STRING },
+                facialGrammarSummary: { type: Type.STRING },
+                steps: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      gloss: { type: Type.STRING },
+                      spokenWord: { type: Type.STRING },
+                      pose: { type: Type.STRING, enum: [...ALLOWED_SIGN_POSES] },
+                      handMotion: { type: Type.STRING },
+                      facialCue: { type: Type.STRING },
+                      fingerspellLetters: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    },
+                    required: ['gloss', 'spokenWord', 'pose', 'handMotion', 'facialCue'],
+                  },
+                },
+              },
+              required: ['englishMeaning', 'glossSentence', 'facialGrammarSummary', 'steps'],
+            },
+          },
+        });
+        return JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+      }
+
+      if (prov === 'grok') {
+        return callOpenAICompatibleJson({
+          endpointUrl: 'https://api.x.ai/v1/chat/completions',
+          apiKey: getGrokApiKey(),
+          model: process.env.GROK_TEXT_MODEL?.trim() || 'grok-3-mini',
+          systemPrompt: 'You are a fast ISL/ASL Sign Language translator JSON API. Respond with valid JSON only.',
+          userPrompt: prompt,
+        });
+      }
+
+      const localBase = getValidatedLocalModelUrl();
+      if (!localBase) throw new Error('LOCAL_MODEL_URL is not configured.');
+      return callOpenAICompatibleJson({
+        endpointUrl: `${localBase}/chat/completions`,
+        apiKey: process.env.LOCAL_MODEL_API_KEY?.trim() || undefined,
+        model: process.env.LOCAL_MODEL_NAME?.trim() || 'llama3.2-vision',
+        systemPrompt: 'You are a fast ISL/ASL Sign Language translator JSON API. Respond with valid JSON only.',
+        userPrompt: prompt,
+      });
+    });
+
+    const poseSet = new Set<string>(ALLOWED_SIGN_POSES);
+    const rawSteps = Array.isArray(data.steps) ? data.steps : [];
+    const safeSteps = rawSteps.slice(0, 10).map((s: unknown) => {
+      const item = (s ?? {}) as Record<string, unknown>;
+      const rawPose = typeof item.pose === 'string' ? item.pose : 'open_explain';
+      return {
+        gloss: typeof item.gloss === 'string' ? item.gloss : 'SIGN',
+        spokenWord: typeof item.spokenWord === 'string' ? item.spokenWord : '',
+        pose: poseSet.has(rawPose) ? rawPose : 'open_explain',
+        handMotion: typeof item.handMotion === 'string' ? item.handMotion : 'Show clear open hand gesture.',
+        facialCue: typeof item.facialCue === 'string' ? item.facialCue : 'Calm attentive gaze',
+        fingerspellLetters: Array.isArray(item.fingerspellLetters)
+          ? item.fingerspellLetters.filter((l): l is string => typeof l === 'string').slice(0, 12)
+          : undefined,
+      };
+    });
+
+    res.json({
+      originalSentence: cleanSentence,
+      englishMeaning: typeof data.englishMeaning === 'string' ? data.englishMeaning : cleanSentence,
+      sourceLanguageName: srcLang,
+      signSystem: targetSignSystem,
+      glossSentence: typeof data.glossSentence === 'string' ? data.glossSentence : safeSteps.map((s) => s.gloss).join(' → '),
+      facialGrammarSummary:
+        typeof data.facialGrammarSummary === 'string'
+          ? data.facialGrammarSummary
+          : 'Maintain clear eye contact and matching eyebrow grammar while showing each sign.',
+      steps: safeSteps,
+      mode: 'online-ai',
+      providerUsed,
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Speech-to-sign translation failed.';
+    const status = message.includes('not configured') ? 503 : 500;
+    res.status(status).json({ error: message });
+  }
+});
+
+app.post('/api/analyze-sign-video', async (req, res) => {
+  try {
+    const { frames, targetLanguage, languageName, durationSec, provider } = req.body as {
+      frames?: unknown;
+      targetLanguage?: string;
+      languageName?: string;
+      durationSec?: unknown;
+      provider?: unknown;
+    };
+
+    const rawFrames = Array.isArray(frames) ? frames : [];
+    if (rawFrames.length === 0 || rawFrames.length > 12) {
+      res.status(400).json({ error: 'Provide between 1 and 12 chronological video frames for sign video analysis.' });
+      return;
+    }
+
+    const imageParts: Array<{ inlineData: { mimeType: string; data: string } }> = [];
+    const validDataUrls: string[] = [];
+    for (const f of rawFrames) {
+      if (typeof f !== 'string' || f.length > 2_500_000) {
+        res.status(400).json({ error: 'Invalid or oversized video frame.' });
+        return;
+      }
+      const match = f.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+      if (!match) {
+        res.status(400).json({ error: 'Video frames must be base64-encoded JPEG, PNG, or WebP images.' });
+        return;
+      }
+      imageParts.push({ inlineData: { mimeType: match[1], data: match[2] } });
+      validDataUrls.push(f);
+    }
+
+    const langCode = typeof targetLanguage === 'string' ? targetLanguage.slice(0, 24) : 'en-IN';
+    const langName = typeof languageName === 'string' ? languageName.slice(0, 80) : 'English';
+    const dur = typeof durationSec === 'number' && Number.isFinite(durationSec) ? Math.max(0.5, Math.min(180, durationSec)) : 0;
+    const requestedProvider = normalizeProvider(provider);
+
+    const promptText = [
+      'You are an expert Indian Sign Language (ISL), American Sign Language (ASL), lip-reading, and complete facial-expression interpreter analyzing a sign-language video message (e.g., sent via WhatsApp or recorded directly).',
+      `Examine all ${imageParts.length} chronological video keyframes${dur > 0 ? ` spanning ${dur.toFixed(1)} seconds` : ''} carefully from first frame to last frame.`,
+      'Trace every handshape, finger movement, palm orientation, body/head gesture, eyebrow/eye facial grammar, and mouth/lip articulation across the entire video sequence.',
+      `Translate the complete intended message naturally and accurately into ${langName} (locale ${langCode}) using its authentic native script.`,
+      'Return strict JSON with keys:',
+      '- transcript (string): Complete, natural translated sentence in the target language.',
+      '- englishMeaning (string): Exact, clear English meaning of the complete video message.',
+      '- completeExplanation (string): Thorough, crystal-clear 2-3 sentence explanation of everything the signer expressed, including tone, urgency, and context.',
+      '- faceExpression (string): Complete facial expression summary (eyebrows, eyes, cheeks, emotion, question/statement markers).',
+      '- lipMovements (string): Summary of observed mouth/lip articulation and visemes.',
+      '- signBreakdown (array of objects with keys "sign" and "meaning"): Chronological step-by-step list of each sign or gesture observed in the video.',
+      '- confidence (integer 0-100): Confidence score based on visual clarity.',
+      `- suggestedReplies (array of 3 strings): 3 natural, helpful replies in ${langName} ready to send back via WhatsApp.`,
+    ].join('\n');
+
+    const { data, providerUsed } = await runWithProviderFallback(requestedProvider, async (prov) => {
+      if (prov === 'gemini') {
+        const ai = getGeminiClient();
+        const response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: {
+            parts: [...imageParts, { text: promptText }],
+          },
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                transcript: { type: Type.STRING },
+                englishMeaning: { type: Type.STRING },
+                completeExplanation: { type: Type.STRING },
+                faceExpression: { type: Type.STRING },
+                lipMovements: { type: Type.STRING },
+                signBreakdown: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      sign: { type: Type.STRING },
+                      meaning: { type: Type.STRING },
+                    },
+                    required: ['sign', 'meaning'],
+                  },
+                },
+                confidence: { type: Type.INTEGER },
+                suggestedReplies: { type: Type.ARRAY, items: { type: Type.STRING } },
+              },
+              required: [
+                'transcript',
+                'englishMeaning',
+                'completeExplanation',
+                'faceExpression',
+                'lipMovements',
+                'signBreakdown',
+                'confidence',
+                'suggestedReplies',
+              ],
+            },
+          },
+        });
+        return JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+      }
+
+      if (prov === 'grok') {
+        return callOpenAICompatibleJson({
+          endpointUrl: 'https://api.x.ai/v1/chat/completions',
+          apiKey: getGrokApiKey(),
+          model: process.env.GROK_VISION_MODEL?.trim() || 'grok-2-vision-1212',
+          systemPrompt: 'You are an expert ISL/ASL sign-language video and lip-reading interpreter. Respond with strict JSON only.',
+          userPrompt: promptText,
+          imageDataUrls: validDataUrls.slice(0, 6),
+        });
+      }
+
+      const localBase = getValidatedLocalModelUrl();
+      if (!localBase) throw new Error('LOCAL_MODEL_URL is not configured.');
+      return callOpenAICompatibleJson({
+        endpointUrl: `${localBase}/chat/completions`,
+        apiKey: process.env.LOCAL_MODEL_API_KEY?.trim() || undefined,
+        model: process.env.LOCAL_MODEL_NAME?.trim() || 'llama3.2-vision',
+        systemPrompt: 'You are an expert ISL/ASL sign-language video and lip-reading interpreter. Respond with strict JSON only.',
+        userPrompt: promptText,
+        imageDataUrls: validDataUrls.slice(0, 6),
+      });
+    });
+
+    res.json({
+      ...data,
+      languageCode: langCode,
+      languageName: langName,
+      mode: 'online-ai',
+      providerUsed,
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Sign video analysis failed.';
+    const status = message.includes('not configured') ? 503 : 500;
+    res.status(status).json({ error: message });
+  }
+});
+
+app.post('/api/transcribe-audio-to-sign', async (req, res) => {
+  try {
+    const { audioDataUrl, sourceLanguageName, signSystem } = req.body as {
+      audioDataUrl?: unknown;
+      sourceLanguageName?: string;
+      signSystem?: string;
+    };
+
+    if (typeof audioDataUrl !== 'string' || audioDataUrl.length === 0 || audioDataUrl.length > 18_000_000) {
+      res.status(400).json({ error: 'Provide a valid voice message audio file (under 12 MB).' });
+      return;
+    }
+
+    const match = audioDataUrl.match(/^data:(audio\/[a-zA-Z0-9.+-]+|video\/webm|application\/ogg)(?:;[^,]*)?;base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) {
+      res.status(400).json({ error: 'Unsupported audio format. Open a WhatsApp voice note (.ogg, .opus, .m4a, .mp3, .wav, or .webm).' });
+      return;
+    }
+
+    const rawMime = match[1].toLowerCase();
+    const mimeType =
+      rawMime === 'application/ogg' || rawMime === 'audio/opus'
+        ? 'audio/ogg'
+        : rawMime === 'audio/x-m4a' || rawMime === 'audio/m4a'
+        ? 'audio/mp4'
+        : rawMime === 'video/webm'
+        ? 'audio/webm'
+        : rawMime;
+    const base64Audio = match[2];
+    const srcLang = typeof sourceLanguageName === 'string' ? sourceLanguageName.slice(0, 80) : 'Auto-detect any Indian or world language';
+    const targetSignSystem = signSystem === 'ASL' ? 'ASL' : 'ISL';
+
+    const prompt = [
+      `Listen carefully to this voice message (e.g., from WhatsApp) in ${srcLang} (or auto-detect any of the 200+ Indian languages or world languages).`,
+      `1) Transcribe the complete spoken message accurately in its original language.`,
+      `2) Translate the complete sentence into natural ${targetSignSystem === 'ISL' ? 'Indian Sign Language (ISL)' : 'American Sign Language (ASL)'} visual sign steps so a deaf / sign-language person understands immediately.`,
+      `Each step MUST pick the closest visual pose from this exact list: ${ALLOWED_SIGN_POSES.join(', ')}.`,
+      'Return strict JSON with keys:',
+      '- originalSentence (string): Exact transcription of the voice message.',
+      '- detectedLanguage (string): Name of the language spoken in the audio.',
+      '- englishMeaning (string): Clear plain English translation of the complete message.',
+      '- glossSentence (string): Concise uppercase sign gloss sequence separated by " → ".',
+      '- facialGrammarSummary (string): Short sentence describing the facial expression grammar.',
+      '- steps (array of 1 to 10 objects) with gloss, spokenWord, pose, handMotion, facialCue, and fingerspellLetters.',
+    ].join('\n');
+
+    const ai = getGeminiClient();
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType,
+              data: base64Audio,
+            },
+          },
+          { text: prompt },
+        ],
+      },
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            originalSentence: { type: Type.STRING },
+            detectedLanguage: { type: Type.STRING },
+            englishMeaning: { type: Type.STRING },
+            glossSentence: { type: Type.STRING },
+            facialGrammarSummary: { type: Type.STRING },
+            steps: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  gloss: { type: Type.STRING },
+                  spokenWord: { type: Type.STRING },
+                  pose: { type: Type.STRING, enum: [...ALLOWED_SIGN_POSES] },
+                  handMotion: { type: Type.STRING },
+                  facialCue: { type: Type.STRING },
+                  fingerspellLetters: { type: Type.ARRAY, items: { type: Type.STRING } },
+                },
+                required: ['gloss', 'spokenWord', 'pose', 'handMotion', 'facialCue'],
+              },
+            },
+          },
+          required: [
+            'originalSentence',
+            'detectedLanguage',
+            'englishMeaning',
+            'glossSentence',
+            'facialGrammarSummary',
+            'steps',
+          ],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+    const poseSet = new Set<string>(ALLOWED_SIGN_POSES);
+    const rawSteps = Array.isArray(parsed.steps) ? parsed.steps : [];
+    const safeSteps = rawSteps.slice(0, 10).map((s: unknown) => {
+      const item = (s ?? {}) as Record<string, unknown>;
+      const rawPose = typeof item.pose === 'string' ? item.pose : 'open_explain';
+      return {
+        gloss: typeof item.gloss === 'string' ? item.gloss : 'SIGN',
+        spokenWord: typeof item.spokenWord === 'string' ? item.spokenWord : '',
+        pose: poseSet.has(rawPose) ? rawPose : 'open_explain',
+        handMotion: typeof item.handMotion === 'string' ? item.handMotion : 'Show clear open hand gesture.',
+        facialCue: typeof item.facialCue === 'string' ? item.facialCue : 'Calm attentive gaze',
+        fingerspellLetters: Array.isArray(item.fingerspellLetters)
+          ? item.fingerspellLetters.filter((l): l is string => typeof l === 'string').slice(0, 12)
+          : undefined,
+      };
+    });
+
+    res.json({
+      originalSentence: typeof parsed.originalSentence === 'string' ? parsed.originalSentence : '',
+      englishMeaning: typeof parsed.englishMeaning === 'string' ? parsed.englishMeaning : '',
+      sourceLanguageName:
+        typeof parsed.detectedLanguage === 'string' && parsed.detectedLanguage.trim()
+          ? parsed.detectedLanguage
+          : srcLang,
+      signSystem: targetSignSystem,
+      glossSentence:
+        typeof parsed.glossSentence === 'string'
+          ? parsed.glossSentence
+          : safeSteps.map((s) => s.gloss).join(' → '),
+      facialGrammarSummary:
+        typeof parsed.facialGrammarSummary === 'string'
+          ? parsed.facialGrammarSummary
+          : 'Maintain clear eye contact and matching eyebrow grammar while showing each sign.',
+      steps: safeSteps,
+      mode: 'online-ai',
+      providerUsed: 'gemini',
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Voice message to sign translation failed.';
     const status = message.includes('not configured') ? 503 : 500;
     res.status(status).json({ error: message });
   }
