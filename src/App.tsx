@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Ear,
@@ -53,6 +53,8 @@ export default function App() {
   const [providers, setProviders] = useState<ProviderAvailability>(DEFAULT_PROVIDERS);
 
   const [vault, setVault] = useState<VaultData>(DEFAULT_VAULT_DATA);
+  const vaultRef = useRef<VaultData>(DEFAULT_VAULT_DATA);
+  const encryptQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [envelopeMeta, setEnvelopeMeta] = useState<EncryptedEnvelope | null>(null);
   const [activePasscode, setActivePasscode] = useState<string | null>(null);
   const [isLocked, setIsLocked] = useState(false);
@@ -73,6 +75,7 @@ export default function App() {
         } catch {
           // Web Crypto fallback
         }
+        vaultRef.current = DEFAULT_VAULT_DATA;
         setVault(DEFAULT_VAULT_DATA);
         setIsVaultReady(true);
         return;
@@ -87,8 +90,10 @@ export default function App() {
 
       try {
         const decrypted = await decryptVault(env, null);
+        vaultRef.current = decrypted;
         setVault(decrypted);
       } catch {
+        vaultRef.current = DEFAULT_VAULT_DATA;
         setVault(DEFAULT_VAULT_DATA);
       } finally {
         setIsVaultReady(true);
@@ -141,27 +146,38 @@ export default function App() {
     }
   }, [vault.settings.darkMode]);
 
-  // Persist encrypted vault whenever unlocked vault state changes
+  // Persist encrypted vault atomically with functional updates so concurrent updates never clobber each other
   const persistVault = useCallback(
     async (next: VaultData, passcodeOverride?: string | null) => {
+      vaultRef.current = next;
       setVault(next);
       const codeToUse = passcodeOverride !== undefined ? passcodeOverride : activePasscode;
-      try {
-        const env = await encryptVault(next, codeToUse);
-        setEnvelopeMeta(env);
-      } catch {
-        // Ignore storage quota errors cleanly
-      }
+      encryptQueueRef.current = encryptQueueRef.current
+        .then(async () => {
+          const env = await encryptVault(vaultRef.current, codeToUse);
+          setEnvelopeMeta(env);
+        })
+        .catch(() => {
+          // Ignore storage quota errors cleanly
+        });
+      await encryptQueueRef.current;
     },
     [activePasscode]
   );
 
+  const updateVault = useCallback(
+    (updater: (prev: VaultData) => VaultData, passcodeOverride?: string | null) => {
+      const next = updater(vaultRef.current);
+      return persistVault(next, passcodeOverride);
+    },
+    [persistVault]
+  );
+
   const handleUpdateSettings = (patch: Partial<AppSettings>) => {
-    const next: VaultData = {
-      ...vault,
-      settings: { ...vault.settings, ...patch },
-    };
-    void persistVault(next);
+    void updateVault((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, ...patch },
+    }));
   };
 
   const handleSaveMessage = (msg: Omit<SavedMessage, 'id' | 'createdAt'>) => {
@@ -170,24 +186,24 @@ export default function App() {
       id: uid('msg'),
       createdAt: Date.now(),
     };
-    void persistVault({
-      ...vault,
-      messages: [item, ...vault.messages].slice(0, 200),
-    });
+    void updateVault((prev) => ({
+      ...prev,
+      messages: [item, ...prev.messages].slice(0, 200),
+    }));
   };
 
   const handleDeleteMessage = (id: string) => {
-    void persistVault({
-      ...vault,
-      messages: vault.messages.filter((m) => m.id !== id),
-    });
+    void updateVault((prev) => ({
+      ...prev,
+      messages: prev.messages.filter((m) => m.id !== id),
+    }));
   };
 
   const handleTogglePinMessage = (id: string) => {
-    void persistVault({
-      ...vault,
-      messages: vault.messages.map((m) => (m.id === id ? { ...m, pinned: !m.pinned } : m)),
-    });
+    void updateVault((prev) => ({
+      ...prev,
+      messages: prev.messages.map((m) => (m.id === id ? { ...m, pinned: !m.pinned } : m)),
+    }));
   };
 
   const handleAddContact = (contact: Omit<WhatsAppContact, 'id'>) => {
@@ -195,17 +211,17 @@ export default function App() {
       ...contact,
       id: uid('cnt'),
     };
-    void persistVault({
-      ...vault,
-      contacts: [item, ...vault.contacts],
-    });
+    void updateVault((prev) => ({
+      ...prev,
+      contacts: [item, ...prev.contacts],
+    }));
   };
 
   const handleDeleteContact = (id: string) => {
-    void persistVault({
-      ...vault,
-      contacts: vault.contacts.filter((c) => c.id !== id),
-    });
+    void updateVault((prev) => ({
+      ...prev,
+      contacts: prev.contacts.filter((c) => c.id !== id),
+    }));
   };
 
   const handleAddConversationTurn = (
@@ -222,27 +238,27 @@ export default function App() {
       languageCode,
       timestamp: Date.now(),
     };
-    void persistVault({
-      ...vault,
-      conversation: [...vault.conversation, turn].slice(-60),
-    });
+    void updateVault((prev) => ({
+      ...prev,
+      conversation: [...prev.conversation, turn].slice(-60),
+    }));
   };
 
   const handleClearConversation = () => {
-    void persistVault({
-      ...vault,
+    void updateVault((prev) => ({
+      ...prev,
       conversation: [],
-    });
+    }));
   };
 
   const handleRecordRecognition = (_result: RecognitionResult) => {
-    void persistVault({
-      ...vault,
+    void updateVault((prev) => ({
+      ...prev,
       stats: {
-        ...vault.stats,
-        totalRecognitions: vault.stats.totalRecognitions + 1,
+        ...prev.stats,
+        totalRecognitions: prev.stats.totalRecognitions + 1,
       },
-    });
+    }));
   };
 
   const handleReinforceModel = (
@@ -255,48 +271,50 @@ export default function App() {
     if (!clean) return;
 
     const now = Date.now();
-    const existingIndex = vault.learnedProfiles.findIndex(
-      (p) =>
-        (matchedProfileId && p.id === matchedProfileId && !isCorrection) ||
-        p.phrase.toLowerCase() === clean.toLowerCase()
-    );
+    void updateVault((prev) => {
+      const existingIndex = prev.learnedProfiles.findIndex(
+        (p) =>
+          (matchedProfileId && p.id === matchedProfileId && !isCorrection) ||
+          p.phrase.toLowerCase() === clean.toLowerCase()
+      );
 
-    let nextProfiles: LearnedProfile[];
-    if (existingIndex >= 0) {
-      nextProfiles = vault.learnedProfiles.map((p, idx) => {
-        if (idx !== existingIndex) return p;
-        const nextSamples = sequence ? [...p.samples, sequence].slice(-5) : p.samples;
-        return {
-          ...p,
-          samples: nextSamples,
-          confirmations: p.confirmations + (isCorrection ? 0 : 1),
-          corrections: p.corrections + (isCorrection ? 1 : 0),
+      let nextProfiles: LearnedProfile[];
+      if (existingIndex >= 0) {
+        nextProfiles = prev.learnedProfiles.map((p, idx) => {
+          if (idx !== existingIndex) return p;
+          const nextSamples = sequence ? [...p.samples, sequence].slice(-5) : p.samples;
+          return {
+            ...p,
+            samples: nextSamples,
+            confirmations: p.confirmations + (isCorrection ? 0 : 1),
+            corrections: p.corrections + (isCorrection ? 1 : 0),
+            lastUsedAt: now,
+          };
+        });
+      } else {
+        const created: LearnedProfile = {
+          id: uid('lip'),
+          phrase: clean,
+          languageCode: prev.settings.languageCode,
+          category: 'custom',
+          samples: sequence ? [sequence] : [],
+          confirmations: isCorrection ? 0 : 1,
+          corrections: isCorrection ? 1 : 0,
           lastUsedAt: now,
+          createdAt: now,
         };
-      });
-    } else {
-      const created: LearnedProfile = {
-        id: uid('lip'),
-        phrase: clean,
-        languageCode: vault.settings.languageCode,
-        category: 'custom',
-        samples: sequence ? [sequence] : [],
-        confirmations: isCorrection ? 0 : 1,
-        corrections: isCorrection ? 1 : 0,
-        lastUsedAt: now,
-        createdAt: now,
-      };
-      nextProfiles = [created, ...vault.learnedProfiles].slice(0, 80);
-    }
+        nextProfiles = [created, ...prev.learnedProfiles].slice(0, 80);
+      }
 
-    void persistVault({
-      ...vault,
-      learnedProfiles: nextProfiles,
-      stats: {
-        ...vault.stats,
-        totalConfirmations: vault.stats.totalConfirmations + (isCorrection ? 0 : 1),
-        totalCorrections: vault.stats.totalCorrections + (isCorrection ? 1 : 0),
-      },
+      return {
+        ...prev,
+        learnedProfiles: nextProfiles,
+        stats: {
+          ...prev.stats,
+          totalConfirmations: prev.stats.totalConfirmations + (isCorrection ? 0 : 1),
+          totalCorrections: prev.stats.totalCorrections + (isCorrection ? 1 : 0),
+        },
+      };
     });
   };
 
@@ -309,55 +327,57 @@ export default function App() {
     const clean = phrase.trim();
     if (!clean) return;
     const now = Date.now();
-    const idx = vault.learnedProfiles.findIndex(
-      (p) => p.phrase.toLowerCase() === clean.toLowerCase()
-    );
-
-    let nextProfiles: LearnedProfile[];
-    if (idx >= 0) {
-      nextProfiles = vault.learnedProfiles.map((p, i) =>
-        i === idx
-          ? {
-              ...p,
-              samples: [...p.samples, sequence].slice(-6),
-              gestureHint: gestureHint ?? p.gestureHint,
-              category,
-              lastUsedAt: now,
-            }
-          : p
+    void updateVault((prev) => {
+      const idx = prev.learnedProfiles.findIndex(
+        (p) => p.phrase.toLowerCase() === clean.toLowerCase()
       );
-    } else {
-      const created: LearnedProfile = {
-        id: uid('lip'),
-        phrase: clean,
-        languageCode: vault.settings.languageCode,
-        gestureHint,
-        category,
-        samples: [sequence],
-        confirmations: 1,
-        corrections: 0,
-        lastUsedAt: now,
-        createdAt: now,
-      };
-      nextProfiles = [created, ...vault.learnedProfiles].slice(0, 80);
-    }
 
-    void persistVault({
-      ...vault,
-      learnedProfiles: nextProfiles,
+      let nextProfiles: LearnedProfile[];
+      if (idx >= 0) {
+        nextProfiles = prev.learnedProfiles.map((p, i) =>
+          i === idx
+            ? {
+                ...p,
+                samples: [...p.samples, sequence].slice(-6),
+                gestureHint: gestureHint ?? p.gestureHint,
+                category,
+                lastUsedAt: now,
+              }
+            : p
+        );
+      } else {
+        const created: LearnedProfile = {
+          id: uid('lip'),
+          phrase: clean,
+          languageCode: prev.settings.languageCode,
+          gestureHint,
+          category,
+          samples: [sequence],
+          confirmations: 1,
+          corrections: 0,
+          lastUsedAt: now,
+          createdAt: now,
+        };
+        nextProfiles = [created, ...prev.learnedProfiles].slice(0, 80);
+      }
+
+      return {
+        ...prev,
+        learnedProfiles: nextProfiles,
+      };
     });
   };
 
   const handleDeleteProfile = (id: string) => {
-    void persistVault({
-      ...vault,
-      learnedProfiles: vault.learnedProfiles.filter((p) => p.id !== id),
-    });
+    void updateVault((prev) => ({
+      ...prev,
+      learnedProfiles: prev.learnedProfiles.filter((p) => p.id !== id),
+    }));
   };
 
   const handleSetPasscode = async (newPasscode: string | null) => {
     setActivePasscode(newPasscode);
-    await persistVault(vault, newPasscode);
+    await persistVault(vaultRef.current, newPasscode);
   };
 
   const handleUnlockVault = async (e: React.FormEvent) => {
@@ -366,6 +386,7 @@ export default function App() {
     setUnlockError('');
     try {
       const decrypted = await decryptVault(envelopeMeta, unlockInput);
+      vaultRef.current = decrypted;
       setVault(decrypted);
       setActivePasscode(unlockInput);
       setIsLocked(false);
@@ -391,6 +412,7 @@ export default function App() {
 
   const handleImportBackup = async (jsonText: string, passcode: string | null) => {
     const { data, envelope } = await importEncryptedEnvelopeJSON(jsonText, passcode);
+    vaultRef.current = data;
     setVault(data);
     setEnvelopeMeta(envelope);
     setActivePasscode(envelope.hasCustomPasscode ? passcode : null);

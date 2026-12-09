@@ -55,6 +55,9 @@ export async function extractSignVideoFrames(
 
   try {
     await waitForEvent(video, 'loadedmetadata', 8000);
+    if (video.readyState < 2) {
+      await waitForEvent(video, 'loadeddata', 5000).catch(() => {});
+    }
 
     // Handle MediaRecorder WebM blobs whose duration initially reports Infinity
     let duration = video.duration;
@@ -66,7 +69,7 @@ export async function extractSignVideoFrames(
       await waitForEvent(video, 'seeked', 3000).catch(() => {});
     }
 
-    const cappedDuration = Math.min(duration, 45);
+    const cappedDuration = Math.min(Math.max(0.5, duration), 45);
     const frameCount = Math.max(4, Math.min(12, maxFrames, Math.ceil(cappedDuration * 2.5)));
 
     const snapCanvas = document.createElement('canvas');

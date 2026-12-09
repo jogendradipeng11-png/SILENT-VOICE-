@@ -91,6 +91,7 @@ export interface SignTranslationResult {
   glossSentence: string;
   facialGrammarSummary: string;
   steps: SignStep[];
+  suggestedReplies?: string[];
   mode: 'online-ai' | 'offline-instant';
   providerUsed?: string;
   fromCache?: boolean;

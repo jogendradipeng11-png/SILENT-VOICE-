@@ -1,4 +1,5 @@
 import type { SignPoseKey, SignStep, SignSystem, SignTranslationResult } from '../types';
+import { getLocalizedCorePhrase, type CorePhraseKey } from './languages';
 
 interface SignLexiconEntry {
   gloss: string;
@@ -329,15 +330,42 @@ function buildFingerspellStep(word: string, signSystem: SignSystem): SignStep {
   };
 }
 
+function buildOfflineSuggestedReplies(poses: Set<SignPoseKey>, isQuestion: boolean, langCode: string): string[] {
+  const keys: CorePhraseKey[] = [];
+
+  if (poses.has('pain') || poses.has('doctor') || poses.has('help_lift')) {
+    keys.push('understand', 'yes', 'wait', 'call_family');
+  } else if (poses.has('drink_water') || poses.has('eat_food')) {
+    keys.push('yes', 'thank_you', 'no', 'wait');
+  } else if (poses.has('namaste') || poses.has('wave')) {
+    keys.push('hello', 'yes', 'thank_you', 'understand');
+  } else if (isQuestion || poses.has('question') || poses.has('come_here') || poses.has('go_away') || poses.has('time_watch')) {
+    keys.push('yes', 'no', 'wait', 'understand');
+  } else {
+    keys.push('understand', 'yes', 'thank_you', 'speak_slowly');
+  }
+
+  const unique: string[] = [];
+  for (const key of keys) {
+    const phrase = getLocalizedCorePhrase(key, langCode);
+    if (phrase && !unique.includes(phrase)) {
+      unique.push(phrase);
+    }
+  }
+  return unique.slice(0, 4);
+}
+
 /**
  * Ultra-fast (< 1ms), 100% Free Offline Sentence-to-Sign Language Translator.
  * Converts any complete spoken or typed sentence from any Indian or world language
- * into visual ISL / ASL gloss steps with facial expression cues and fingerspelling fallback.
+ * into visual ISL / ASL gloss steps with facial expression cues, contextual smart replies,
+ * and fingerspelling fallback.
  */
 export function translateSentenceToSignOffline(params: {
   sentence: string;
   sourceLanguageName: string;
   signSystem: SignSystem;
+  replyLanguageCode?: string;
 }): SignTranslationResult {
   const cleanSentence = params.sentence.trim();
   const isQuestion = /[?؟]$/.test(cleanSentence) || /\b(what|where|when|who|why|how|kya|kahan|kaise)\b/i.test(cleanSentence);
@@ -345,6 +373,7 @@ export function translateSentenceToSignOffline(params: {
   const rawWords = cleanSentence.split(/\s+/).filter(Boolean);
   const steps: SignStep[] = [];
   const usedGlosses = new Set<string>();
+  const usedPoses = new Set<SignPoseKey>();
 
   for (const raw of rawWords) {
     const token = normalizeToken(raw);
@@ -361,6 +390,7 @@ export function translateSentenceToSignOffline(params: {
       const prev = steps[steps.length - 1];
       if (prev && prev.gloss === matched.gloss) continue;
       usedGlosses.add(matched.gloss);
+      usedPoses.add(matched.pose);
       steps.push({
         gloss: matched.gloss,
         spokenWord: raw.replace(/[.,!?;:।॥؟]/g, ''),
@@ -376,6 +406,7 @@ export function translateSentenceToSignOffline(params: {
   // If sentence is a question and no question sign was added yet, add Question marker at end (natural ISL/ASL grammar!)
   if (isQuestion && !usedGlosses.has('QUESTION (WHAT / WHERE / HOW)')) {
     const qEntry = SIGN_LEXICON.find((e) => e.pose === 'question')!;
+    usedPoses.add('question');
     steps.push({
       gloss: 'QUESTION?',
       spokenWord: '?',
@@ -394,6 +425,12 @@ export function translateSentenceToSignOffline(params: {
     ? 'Question facial grammar: lean head slightly forward, raise or furrow eyebrows clearly, and hold eye contact on the final sign.'
     : 'Statement facial grammar: keep warm natural eye contact, clear lip mouthing, and relaxed expressive eyebrows throughout the sequence.';
 
+  const suggestedReplies = buildOfflineSuggestedReplies(
+    usedPoses,
+    isQuestion,
+    params.replyLanguageCode || 'en-IN'
+  );
+
   return {
     originalSentence: cleanSentence,
     englishMeaning: cleanSentence,
@@ -402,6 +439,7 @@ export function translateSentenceToSignOffline(params: {
     glossSentence,
     facialGrammarSummary,
     steps,
+    suggestedReplies,
     mode: 'offline-instant',
     providerUsed: 'on-device-sign-engine',
   };

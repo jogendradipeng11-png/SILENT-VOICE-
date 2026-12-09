@@ -152,6 +152,9 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
 
   const startCamera = useCallback(
     async (targetFacing: 'user' | 'environment') => {
+      window.dispatchEvent(
+        new CustomEvent('silentvoice-release-camera', { detail: { owner: `camera-lip-stage-${mode}` } })
+      );
       stopCamera();
       setCameraState('starting');
       setCameraError('');
@@ -204,12 +207,20 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
     [mode, stopCamera]
   );
 
-  // Stop camera on unmount
+  // Stop camera on unmount or when another camera component claims the device camera
   useEffect(() => {
+    const onReleaseCamera = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ owner?: string }>).detail;
+      if (detail?.owner !== `camera-lip-stage-${mode}`) {
+        stopCamera();
+      }
+    };
+    window.addEventListener('silentvoice-release-camera', onReleaseCamera);
     return () => {
+      window.removeEventListener('silentvoice-release-camera', onReleaseCamera);
       stopCamera();
     };
-  }, [stopCamera]);
+  }, [mode, stopCamera]);
 
   // Real-time local on-device full-frame vision loop (no square overlay boxes)
   useEffect(() => {

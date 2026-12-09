@@ -10,6 +10,21 @@ export interface SpeakOptions {
   onError?: (err: string) => void;
 }
 
+// Pre-warm speechSynthesis voices at load so Chrome/Android returns voices immediately on first click
+let cachedVoices: SpeechSynthesisVoice[] = [];
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  const refreshVoices = () => {
+    try {
+      const list = window.speechSynthesis.getVoices();
+      if (list.length > 0) cachedVoices = list;
+    } catch {
+      // Ignore restricted frame errors
+    }
+  };
+  refreshVoices();
+  window.speechSynthesis.addEventListener?.('voiceschanged', refreshVoices);
+}
+
 /**
  * Offline-capable Text-to-Speech using the device's built-in SpeechSynthesis engine,
  * with intelligent Indian regional voice fallback when a local voice pack is absent.
@@ -33,13 +48,19 @@ export function speakText({
 
   try {
     window.speechSynthesis.cancel();
+    // Chrome/Android sometimes leaves speechSynthesis paused; resume before speaking
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+    }
+
     const langMeta = getLanguageByCode(languageCode);
     const utterance = new SpeechSynthesisUtterance(clean);
-    utterance.lang = languageCode;
+    utterance.lang = langMeta.ttsFallback || languageCode;
     utterance.rate = Math.max(0.5, Math.min(1.6, rate));
     utterance.pitch = Math.max(0.6, Math.min(1.4, pitch));
 
-    const voices = window.speechSynthesis.getVoices();
+    const liveVoices = window.speechSynthesis.getVoices();
+    const voices = liveVoices.length > 0 ? liveVoices : cachedVoices;
     const baseLang = languageCode.split('-')[0].toLowerCase();
     const fallbackCode = langMeta.ttsFallback?.toLowerCase();
     const fallbackBase = fallbackCode?.split('-')[0];

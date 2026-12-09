@@ -119,15 +119,42 @@ export const SignVideoWhatsAppStudio: React.FC<SignVideoWhatsAppStudioProps> = (
     setCamActive(false);
   }, []);
 
+  // Stop camera ONLY on unmount (never when recordedUrl/uploadedUrl updates!)
   useEffect(() => {
     return () => {
       stopRecorderStream();
+    };
+  }, [stopRecorderStream]);
+
+  // Revoke previous object URLs independently without touching the camera stream
+  useEffect(() => {
+    return () => {
       if (recordedUrl) URL.revokeObjectURL(recordedUrl);
+    };
+  }, [recordedUrl]);
+
+  useEffect(() => {
+    return () => {
       if (uploadedUrl) URL.revokeObjectURL(uploadedUrl);
     };
-  }, [recordedUrl, stopRecorderStream, uploadedUrl]);
+  }, [uploadedUrl]);
+
+  // Release camera cleanly if another camera panel (e.g., CameraLipStage) becomes active
+  useEffect(() => {
+    const onReleaseCamera = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ owner?: string }>).detail;
+      if (detail?.owner !== 'sign-video-studio') {
+        stopRecorderStream();
+      }
+    };
+    window.addEventListener('silentvoice-release-camera', onReleaseCamera);
+    return () => window.removeEventListener('silentvoice-release-camera', onReleaseCamera);
+  }, [stopRecorderStream]);
 
   const startRecorderCamera = async (targetFacing: 'user' | 'environment') => {
+    window.dispatchEvent(
+      new CustomEvent('silentvoice-release-camera', { detail: { owner: 'sign-video-studio' } })
+    );
     stopRecorderStream();
     setErrorMessage('');
     setStatusMessage('');
@@ -158,11 +185,21 @@ export const SignVideoWhatsAppStudio: React.FC<SignVideoWhatsAppStudioProps> = (
     }
   };
 
+  const handleStopRecording = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.stop();
+    }
+    setIsRecording(false);
+  }, []);
+
   const handleStartRecording = () => {
     if (!streamRef.current) return;
     setErrorMessage('');
     setStatusMessage('');
-    if (recordedUrl) URL.revokeObjectURL(recordedUrl);
     setRecordedBlob(null);
     setRecordedUrl('');
     setAnalysis(null);
@@ -184,10 +221,12 @@ export const SignVideoWhatsAppStudio: React.FC<SignVideoWhatsAppStudioProps> = (
         const finalMime = rec.mimeType || 'video/webm';
         const blob = new Blob(chunksRef.current, { type: finalMime });
         chunksRef.current = [];
-        const url = URL.createObjectURL(blob);
-        setRecordedBlob(blob);
-        setRecordedUrl(url);
-        setStatusMessage('Sign video recorded cleanly! Share to WhatsApp or tap AI Read to attach translated words.');
+        if (blob.size > 0) {
+          const url = URL.createObjectURL(blob);
+          setRecordedBlob(blob);
+          setRecordedUrl(url);
+          setStatusMessage('Sign video recorded cleanly! Share to WhatsApp or tap AI Read to attach translated words.');
+        }
       };
 
       recorderRef.current = rec;
@@ -209,25 +248,15 @@ export const SignVideoWhatsAppStudio: React.FC<SignVideoWhatsAppStudioProps> = (
     }
   };
 
-  const handleStopRecording = () => {
-    if (timerRef.current !== null) {
-      window.clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-      recorderRef.current.stop();
-    }
-    setIsRecording(false);
-  };
-
   const runVideoAnalysis = async (videoBlob: Blob) => {
     setErrorMessage('');
     setStatusMessage('');
     setIsAnalyzing(true);
     setAnalysis(null);
 
+    let extracted: Awaited<ReturnType<typeof extractSignVideoFrames>> | null = null;
     try {
-      const extracted = await extractSignVideoFrames(videoBlob, 10);
+      extracted = await extractSignVideoFrames(videoBlob, 10);
 
       if (canUseOnlineAi && extracted.frames.length > 0) {
         const res = await fetch('/api/analyze-sign-video', {
@@ -294,9 +323,41 @@ export const SignVideoWhatsAppStudio: React.FC<SignVideoWhatsAppStudioProps> = (
         onApplyToMainOutput(offlineResult.transcript, offlineResult.englishMeaning);
       }
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to analyze this sign video. Please try another clip.'
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Unable to reach online AI for this sign video.';
+      if (extracted) {
+        const offline = classifyOfflineSequence(
+          extracted.sequence,
+          learnedProfiles,
+          currentLang.code
+        );
+        const offlineFallback: SignVideoAnalysisResult = {
+          transcript: offline.transcript,
+          englishMeaning: offline.englishMeaning || offline.transcript,
+          completeExplanation:
+            offline.fastExplanation ||
+            `Offline fallback detected "${offline.transcript}" from lip, face, and sign motion cues.`,
+          faceExpression: offline.faceExpression || extracted.summary.faceExpression,
+          lipMovements: offline.visemeSequence,
+          signBreakdown: [
+            {
+              sign: offline.signLanguage && offline.signLanguage !== 'None' ? offline.signLanguage : offline.gesture,
+              meaning: offline.englishMeaning || offline.transcript,
+            },
+          ],
+          confidence: offline.confidence,
+          suggestedReplies: offline.alternatives.slice(0, 3),
+          languageCode: currentLang.code,
+          languageName: currentLang.name,
+          mode: 'offline-instant',
+          providerUsed: 'on-device-local',
+        };
+        setAnalysis(offlineFallback);
+        onApplyToMainOutput(offlineFallback.transcript, offlineFallback.englishMeaning);
+        setErrorMessage(`${msg} Showing instant Offline Video Read instead.`);
+      } else {
+        setErrorMessage(msg);
+      }
     } finally {
       setIsAnalyzing(false);
     }
@@ -305,7 +366,7 @@ export const SignVideoWhatsAppStudio: React.FC<SignVideoWhatsAppStudioProps> = (
   const handleUploadVideoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (uploadedUrl) URL.revokeObjectURL(uploadedUrl);
+    stopRecorderStream();
     const url = URL.createObjectURL(file);
     setUploadedFile(file);
     setUploadedUrl(url);
@@ -400,7 +461,10 @@ export const SignVideoWhatsAppStudio: React.FC<SignVideoWhatsAppStudioProps> = (
             type="button"
             role="tab"
             aria-selected={studioTab === 'decode'}
-            onClick={() => setStudioTab('decode')}
+            onClick={() => {
+              stopRecorderStream();
+              setStudioTab('decode');
+            }}
             className={`min-h-[40px] px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
               studioTab === 'decode'
                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'

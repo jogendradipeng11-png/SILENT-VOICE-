@@ -393,7 +393,9 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
       languageCode: currentLang.code,
       languageName: currentLang.name,
       source:
-        lastResult?.engineUsed === 'online-gemini'
+        lastResult?.engineUsed === 'online-gemini' ||
+        lastResult?.engineUsed === 'online-grok' ||
+        lastResult?.engineUsed === 'local-server'
           ? 'lip-online'
           : lastResult?.gesture && lastResult.gesture !== 'None'
           ? 'gesture'

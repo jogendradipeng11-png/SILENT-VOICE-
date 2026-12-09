@@ -1,408 +1,322 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  ClipboardPaste,
+  Download,
+  Film,
   Hand,
   Loader2,
   Maximize2,
   Minimize2,
+  MessageCircle,
   Pause,
   Play,
   RotateCcw,
+  Send,
+  Share2,
+  Volume2,
 } from 'lucide-react';
-import type { SignPoseKey, SignStep, SignSystem, SignTranslationResult } from '../types';
+import type { SignStep, SignSystem, SignTranslationResult, WhatsAppContact } from '../types';
+import { exportSignActionVideo, renderSignerFrame } from '../lib/signActionAnimator';
+import { buildWhatsAppUrl, speakText } from '../lib/speechEngine';
 
 interface SignLanguagePlayerProps {
   translation: SignTranslationResult | null;
   signSystem: SignSystem;
   isEnhancing?: boolean;
   onChangeSignSystem: (system: SignSystem) => void;
+  /** Optional quick-convert callback so users can type or paste WhatsApp text right on this stage */
+  onTranslateSentence?: (sentence: string) => void;
+  onPasteWhatsAppText?: () => void;
+  /** Direct User Answer Loop props */
+  myLanguageCode?: string;
+  myLanguageName?: string;
+  speechRate?: number;
+  speechPitch?: number;
+  contacts?: WhatsAppContact[];
+  replyDraft?: string;
+  onChangeReplyDraft?: (value: string) => void;
+  selectedContactId?: string;
+  onChangeSelectedContactId?: (id: string) => void;
+  onAnswerSent?: (replyText: string) => void;
+  onConvertReplyToSign?: (replyText: string) => void;
 }
-
-/**
- * Clean, high-contrast vector upper-body + hand + directional-arrow sign illustration.
- * Designed so a sign-language person immediately recognizes the hand position,
- * motion path, and facial grammar cue at a glance.
- */
-const SignPoseDiagram: React.FC<{ pose: SignPoseKey; gloss: string; letters?: string[] }> = ({
-  pose,
-  gloss,
-  letters,
-}) => {
-  const isQuestion = pose === 'question';
-  const isPain = pose === 'pain' || pose === 'shake_no';
-  const isSmile =
-    pose === 'namaste' ||
-    pose === 'wave' ||
-    pose === 'thank_you' ||
-    pose === 'good_thumb' ||
-    pose === 'love_heart' ||
-    pose === 'nod_yes' ||
-    pose === 'understand';
-
-  return (
-    <svg
-      viewBox="0 0 260 210"
-      className="w-full max-w-[260px] h-auto mx-auto select-none"
-      role="img"
-      aria-label={`Visual sign gesture for ${gloss}`}
-    >
-      {/* Subtle framing stage */}
-      <rect
-        x="8"
-        y="8"
-        width="244"
-        height="194"
-        rx="20"
-        className="fill-slate-100/90 dark:fill-slate-950/80 stroke-slate-200 dark:stroke-slate-800"
-        strokeWidth="1.5"
-      />
-
-      {/* Shoulders & torso */}
-      <path
-        d="M58 196 C62 152, 86 138, 130 138 C174 138, 198 152, 202 196"
-        className="fill-slate-200 dark:fill-slate-800 stroke-slate-400 dark:stroke-slate-600"
-        strokeWidth="2.2"
-      />
-
-      {/* Neck & Head */}
-      <rect
-        x="119"
-        y="112"
-        width="22"
-        height="28"
-        rx="8"
-        className="fill-slate-100 dark:fill-slate-900 stroke-slate-400 dark:stroke-slate-600"
-        strokeWidth="2"
-      />
-      <ellipse
-        cx="130"
-        cy="76"
-        rx="34"
-        ry="40"
-        className="fill-white dark:fill-slate-900 stroke-slate-500 dark:stroke-slate-500"
-        strokeWidth="2.2"
-      />
-
-      {/* Expressive Eyebrows (critical for ISL/ASL facial grammar) */}
-      {isQuestion ? (
-        <>
-          <path d="M108 62 Q116 57 123 64" fill="none" stroke="#0F766E" strokeWidth="2.8" strokeLinecap="round" />
-          <path d="M137 64 Q144 57 152 62" fill="none" stroke="#0F766E" strokeWidth="2.8" strokeLinecap="round" />
-        </>
-      ) : isPain ? (
-        <>
-          <path d="M108 60 L123 66" fill="none" stroke="#D97706" strokeWidth="2.8" strokeLinecap="round" />
-          <path d="M152 60 L137 66" fill="none" stroke="#D97706" strokeWidth="2.8" strokeLinecap="round" />
-        </>
-      ) : (
-        <>
-          <path d="M108 61 Q116 56 123 61" fill="none" className="stroke-slate-600 dark:stroke-slate-300" strokeWidth="2.4" strokeLinecap="round" />
-          <path d="M137 61 Q144 56 152 61" fill="none" className="stroke-slate-600 dark:stroke-slate-300" strokeWidth="2.4" strokeLinecap="round" />
-        </>
-      )}
-
-      {/* Eyes */}
-      {pose === 'sleep' ? (
-        <>
-          <path d="M111 73 Q116 77 121 73" fill="none" className="stroke-slate-700 dark:stroke-slate-200" strokeWidth="2.2" strokeLinecap="round" />
-          <path d="M139 73 Q144 77 149 73" fill="none" className="stroke-slate-700 dark:stroke-slate-200" strokeWidth="2.2" strokeLinecap="round" />
-        </>
-      ) : (
-        <>
-          <circle cx="116" cy="72" r="3" className="fill-slate-800 dark:fill-slate-100" />
-          <circle cx="144" cy="72" r="3" className="fill-slate-800 dark:fill-slate-100" />
-        </>
-      )}
-
-      {/* Mouth expression */}
-      {isSmile ? (
-        <path d="M118 92 Q130 103 142 92" fill="none" stroke="#0F766E" strokeWidth="2.6" strokeLinecap="round" />
-      ) : isPain ? (
-        <path d="M119 98 Q130 90 141 98" fill="none" stroke="#D97706" strokeWidth="2.6" strokeLinecap="round" />
-      ) : (
-        <path d="M120 94 Q130 98 140 94" fill="none" className="stroke-slate-600 dark:stroke-slate-300" strokeWidth="2.4" strokeLinecap="round" />
-      )}
-
-      {/* Pose-specific Hands & Motion Arrows */}
-      {pose === 'namaste' && (
-        <g stroke="#0D9488" fill="#CCFBF1" strokeWidth="2.2">
-          <path d="M130 124 L118 156 L130 162 Z" />
-          <path d="M130 124 L142 156 L130 162 Z" />
-          <path d="M108 136 Q130 122 152 136" fill="none" strokeDasharray="4 4" />
-        </g>
-      )}
-
-      {pose === 'wave' && (
-        <g>
-          <path d="M188 122 L198 92 M182 118 L187 90 M194 125 L208 98 M178 128 L202 128 L196 150 L176 146 Z" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" strokeLinejoin="round" />
-          <path d="M175 82 Q196 72 214 84" fill="none" stroke="#0D9488" strokeWidth="2.4" strokeLinecap="round" />
-          <path d="M210 79 L215 85 L208 88" fill="none" stroke="#0D9488" strokeWidth="2.2" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'nod_yes' && (
-        <g>
-          <circle cx="182" cy="138" r="14" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.4" />
-          <path d="M182 108 L182 120 M177 115 L182 120 L187 115" fill="none" stroke="#0D9488" strokeWidth="2.4" strokeLinecap="round" />
-          <path d="M182 168 L182 156 M177 161 L182 156 L187 161" fill="none" stroke="#0D9488" strokeWidth="2.4" strokeLinecap="round" />
-          <path d="M130 22 L130 34 M125 29 L130 34 L135 29" fill="none" stroke="#0D9488" strokeWidth="2.4" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'shake_no' && (
-        <g>
-          <path d="M76 76 L92 76 M82 71 L76 76 L82 81" fill="none" stroke="#D97706" strokeWidth="2.5" strokeLinecap="round" />
-          <path d="M184 76 L168 76 M178 71 L184 76 L178 81" fill="none" stroke="#D97706" strokeWidth="2.5" strokeLinecap="round" />
-          <rect x="172" y="122" width="24" height="32" rx="8" fill="#FEF3C7" stroke="#D97706" strokeWidth="2.2" />
-        </g>
-      )}
-
-      {pose === 'drink_water' && (
-        <g>
-          <path d="M158 110 C176 110, 178 142, 158 142" fill="#CCFBF1" stroke="#0D9488" strokeWidth="3" strokeLinecap="round" />
-          <path d="M154 114 L144 98" fill="none" stroke="#0D9488" strokeWidth="2.6" strokeLinecap="round" strokeDasharray="3 3" />
-          <path d="M144 105 L144 98 L151 99" fill="none" stroke="#0D9488" strokeWidth="2.2" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'eat_food' && (
-        <g>
-          <path d="M152 114 L164 102 L176 116 L162 128 Z" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" strokeLinejoin="round" />
-          <path d="M156 108 L142 97" fill="none" stroke="#0D9488" strokeWidth="2.5" strokeLinecap="round" />
-          <path d="M143 103 L142 97 L149 97" fill="none" stroke="#0D9488" strokeWidth="2.2" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'help_lift' && (
-        <g>
-          <rect x="102" y="156" width="56" height="12" rx="6" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" />
-          <circle cx="130" cy="144" r="12" fill="#99F6E4" stroke="#0D9488" strokeWidth="2.2" />
-          <path d="M130 132 L130 118" fill="none" stroke="#0D9488" strokeWidth="2.6" strokeLinecap="round" />
-          <path d="M90 158 L90 124 M85 130 L90 124 L95 130" fill="none" stroke="#0D9488" strokeWidth="2.4" strokeLinecap="round" />
-          <path d="M170 158 L170 124 M165 130 L170 124 L175 130" fill="none" stroke="#0D9488" strokeWidth="2.4" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'thank_you' && (
-        <g>
-          <rect x="122" y="106" width="28" height="12" rx="6" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" />
-          <path d="M148 114 Q168 122 184 140" fill="none" stroke="#0D9488" strokeWidth="2.6" strokeLinecap="round" />
-          <path d="M176 140 L185 141 L183 132" fill="none" stroke="#0D9488" strokeWidth="2.2" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'sorry' && (
-        <g>
-          <circle cx="130" cy="160" r="14" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" />
-          <path d="M110 160 A20 20 0 1 1 130 180" fill="none" stroke="#0D9488" strokeWidth="2.4" strokeLinecap="round" />
-          <path d="M126 175 L131 180 L126 185" fill="none" stroke="#0D9488" strokeWidth="2.2" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'pain' && (
-        <g>
-          <path d="M94 152 L118 152" stroke="#D97706" strokeWidth="3.2" strokeLinecap="round" />
-          <path d="M166 152 L142 152" stroke="#D97706" strokeWidth="3.2" strokeLinecap="round" />
-          <path d="M124 140 L130 148 L136 140 M124 164 L130 156 L136 164" fill="none" stroke="#D97706" strokeWidth="2.2" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'doctor' && (
-        <g>
-          <rect x="92" y="156" width="52" height="14" rx="7" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" />
-          <path d="M146 134 L126 156 M152 138 L132 156" stroke="#0D9488" strokeWidth="3" strokeLinecap="round" />
-          <path d="M116 140 L122 140 M119 137 L119 143" stroke="#0D9488" strokeWidth="2.2" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'call_phone' && (
-        <g>
-          <path d="M166 78 C178 88, 178 106, 162 114" fill="none" stroke="#0D9488" strokeWidth="4" strokeLinecap="round" />
-          <circle cx="166" cy="78" r="5" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2" />
-          <circle cx="162" cy="114" r="5" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2" />
-        </g>
-      )}
-
-      {pose === 'wait_palm' && (
-        <g>
-          <rect x="86" y="128" width="26" height="36" rx="8" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" />
-          <rect x="148" y="128" width="26" height="36" rx="8" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" />
-          <path d="M99 124 L99 114 M161 124 L161 114" stroke="#0D9488" strokeWidth="2.4" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'come_here' && (
-        <g>
-          <circle cx="186" cy="138" r="12" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" />
-          <path d="M180 132 Q160 124 144 136" fill="none" stroke="#0D9488" strokeWidth="2.6" strokeLinecap="round" />
-          <path d="M150 131 L144 136 L151 140" fill="none" stroke="#0D9488" strokeWidth="2.2" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'go_away' && (
-        <g>
-          <circle cx="164" cy="138" r="11" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" />
-          <path d="M174 136 L210 126" fill="none" stroke="#0D9488" strokeWidth="2.8" strokeLinecap="round" />
-          <path d="M202 122 L211 126 L205 133" fill="none" stroke="#0D9488" strokeWidth="2.4" strokeLinecap="round" />
-        </g>
-      )}
-
-      {(pose === 'family' || pose === 'home') && (
-        <g>
-          <path d="M92 152 L130 122 L168 152" fill="none" stroke="#0D9488" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
-          <circle cx="130" cy="162" r="18" fill="none" stroke="#0D9488" strokeWidth="2" strokeDasharray="4 4" />
-        </g>
-      )}
-
-      {pose === 'understand' && (
-        <g>
-          <circle cx="176" cy="84" r="10" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" />
-          <path d="M176 74 L176 48" stroke="#0D9488" strokeWidth="3.2" strokeLinecap="round" />
-          <path d="M168 54 L176 46 L184 54" fill="none" stroke="#0D9488" strokeWidth="2.4" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'speak_slowly' && (
-        <g>
-          <rect x="86" y="158" width="56" height="12" rx="6" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" />
-          <rect x="114" y="142" width="44" height="12" rx="6" fill="#99F6E4" stroke="#0D9488" strokeWidth="2.2" />
-          <path d="M116 134 L156 134 M150 129 L156 134 L150 139" fill="none" stroke="#0D9488" strokeWidth="2.4" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'question' && (
-        <g>
-          <path d="M78 152 Q92 162 108 152" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.6" strokeLinecap="round" />
-          <path d="M152 152 Q168 162 182 152" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.6" strokeLinecap="round" />
-          <text x="192" y="64" className="fill-teal-700 dark:fill-teal-400 font-bold" fontSize="28">?</text>
-        </g>
-      )}
-
-      {pose === 'point_self' && (
-        <g>
-          <circle cx="130" cy="158" r="8" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.4" />
-          <path d="M174 158 L142 158 M148 152 L141 158 L148 164" fill="none" stroke="#0D9488" strokeWidth="2.8" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'point_you' && (
-        <g>
-          <circle cx="130" cy="158" r="9" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.4" />
-          <path d="M140 158 L186 158 M179 152 L187 158 L179 164" fill="none" stroke="#0D9488" strokeWidth="2.8" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'love_heart' && (
-        <g>
-          <path d="M96 142 L164 176 M164 142 L96 176" stroke="#0D9488" strokeWidth="4.2" strokeLinecap="round" />
-          <circle cx="130" cy="159" r="14" fill="#CCFBF1" fillOpacity="0.6" stroke="#0D9488" strokeWidth="2" />
-        </g>
-      )}
-
-      {pose === 'good_thumb' && (
-        <g>
-          <rect x="164" y="138" width="26" height="22" rx="6" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" />
-          <path d="M174 138 L174 116 C174 111, 182 111, 182 118 L182 138" fill="#99F6E4" stroke="#0D9488" strokeWidth="2.2" />
-        </g>
-      )}
-
-      {pose === 'money' && (
-        <g>
-          <path d="M94 162 Q120 172 146 162" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.6" strokeLinecap="round" />
-          <circle cx="130" cy="144" r="11" fill="#99F6E4" stroke="#0D9488" strokeWidth="2.2" />
-          <path d="M130 124 L130 132" stroke="#0D9488" strokeWidth="2.4" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'restroom' && (
-        <g>
-          <rect x="168" y="124" width="22" height="32" rx="7" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" />
-          <path d="M156 138 L164 138 M194 138 L202 138" stroke="#0D9488" strokeWidth="2.6" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'sleep' && (
-        <g>
-          <path d="M156 84 L182 96 L172 116 L148 104 Z" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" strokeLinejoin="round" />
-        </g>
-      )}
-
-      {pose === 'time_watch' && (
-        <g>
-          <rect x="96" y="156" width="44" height="14" rx="7" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" />
-          <circle cx="118" cy="163" r="6" fill="#FFFFFF" stroke="#0D9488" strokeWidth="2" />
-          <path d="M148 136 L124 156" stroke="#0D9488" strokeWidth="2.8" strokeLinecap="round" />
-        </g>
-      )}
-
-      {pose === 'fingerspell' && (
-        <g>
-          <rect x="158" y="120" width="46" height="44" rx="12" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.4" />
-          <text
-            x="181"
-            y="148"
-            textAnchor="middle"
-            className="fill-teal-900 font-mono font-bold"
-            fontSize="16"
-          >
-            {(letters ?? [gloss[0] || 'A']).slice(0, 3).join('')}
-          </text>
-        </g>
-      )}
-
-      {pose === 'open_explain' && (
-        <g>
-          <ellipse cx="96" cy="152" rx="14" ry="18" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" />
-          <ellipse cx="164" cy="152" rx="14" ry="18" fill="#CCFBF1" stroke="#0D9488" strokeWidth="2.2" />
-          <path d="M74 152 L82 152 M178 152 L186 152" stroke="#0D9488" strokeWidth="2.4" strokeLinecap="round" />
-        </g>
-      )}
-    </svg>
-  );
-};
 
 export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
   translation,
   signSystem,
   isEnhancing = false,
   onChangeSignSystem,
+  onTranslateSentence,
+  onPasteWhatsAppText,
+  myLanguageCode = 'en-IN',
+  myLanguageName = 'English',
+  speechRate = 1,
+  speechPitch = 1,
+  contacts = [],
+  replyDraft: controlledReplyDraft,
+  onChangeReplyDraft,
+  selectedContactId: controlledContactId,
+  onChangeSelectedContactId,
+  onAnswerSent,
+  onConvertReplyToSign,
 }) => {
   const [stepIndex, setStepIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
-  const [speedMs, setSpeedMs] = useState<number>(1700);
+  const [speedMs, setSpeedMs] = useState<number>(1650);
   const [isFullscreenCard, setIsFullscreenCard] = useState(false);
 
-  // Reset to step 0 and auto-play whenever a new sentence translation arrives
-  useEffect(() => {
-    setStepIndex(0);
-    setIsPlaying(true);
-  }, [translation?.originalSentence, translation?.signSystem, translation?.steps.length]);
+  // Local fallback state when reply props are not controlled
+  const [internalReplyDraft, setInternalReplyDraft] = useState('');
+  const [internalContactId, setInternalContactId] = useState('');
+  const [quickInput, setQuickInput] = useState('');
+
+  // Video export / share state
+  const [isExportingVideo, setIsExportingVideo] = useState(false);
+  const [videoNotice, setVideoNotice] = useState('');
+  const [videoError, setVideoError] = useState('');
+
+  const replyDraft = controlledReplyDraft !== undefined ? controlledReplyDraft : internalReplyDraft;
+  const setReplyDraft = onChangeReplyDraft ?? setInternalReplyDraft;
+  const selectedContactId = controlledContactId !== undefined ? controlledContactId : internalContactId;
+  const setSelectedContactId = onChangeSelectedContactId ?? setInternalContactId;
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
+
+  // High-precision animation clock refs (avoid re-rendering React 60 times/sec)
+  const animRef = useRef<{
+    rafId: number | null;
+    elapsedMs: number;
+    lastTs: number | null;
+    lastReportedStep: number;
+  }>({
+    rafId: null,
+    elapsedMs: 0,
+    lastTs: null,
+    lastReportedStep: 0,
+  });
 
   const totalSteps = translation?.steps.length ?? 0;
 
+  // Reset timeline smoothly whenever a new sentence translation arrives
   useEffect(() => {
-    if (!isPlaying || totalSteps <= 1) return;
-    const timer = window.setInterval(() => {
-      setStepIndex((prev) => (prev + 1) % totalSteps);
-    }, speedMs);
-    return () => window.clearInterval(timer);
-  }, [isPlaying, speedMs, totalSteps]);
+    setStepIndex(0);
+    setIsPlaying(true);
+    setVideoNotice('');
+    setVideoError('');
+    animRef.current.elapsedMs = 0;
+    animRef.current.lastTs = null;
+    animRef.current.lastReportedStep = 0;
+  }, [translation?.originalSentence, translation?.signSystem, translation?.steps.length]);
 
+  // 60 FPS AI Sign Language Performer Canvas Loop
+  useEffect(() => {
+    if (!translation || !canvasRef.current) return;
+
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cssWidth = 440;
+    const cssHeight = 330;
+    if (canvas.width !== cssWidth * dpr || canvas.height !== cssHeight * dpr) {
+      canvas.width = cssWidth * dpr;
+      canvas.height = cssHeight * dpr;
+    }
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    const steps = translation.steps;
+    const safeTotal = Math.max(1, steps.length);
+    const totalCycleMs = safeTotal * speedMs;
+
+    const drawAtElapsed = (ms: number) => {
+      const wrapped = ((ms % totalCycleMs) + totalCycleMs) % totalCycleMs;
+      const idx = Math.min(safeTotal - 1, Math.floor(wrapped / speedMs));
+      const rawPhase = (wrapped - idx * speedMs) / speedMs;
+      const phase = prefersReduced ? 0.5 : rawPhase;
+      const prevStep = idx > 0 ? steps[idx - 1] : safeTotal > 1 ? steps[safeTotal - 1] : undefined;
+
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      renderSignerFrame(ctx, cssWidth, cssHeight, {
+        translation,
+        stepIndex: idx,
+        stepPhase: phase,
+        overallProgress: wrapped / totalCycleMs,
+        previousStep: prevStep,
+        showOverlayHud: true,
+      });
+      ctx.restore();
+
+      if (progressBarRef.current) {
+        progressBarRef.current.style.width = `${Math.min(100, (wrapped / totalCycleMs) * 100)}%`;
+      }
+
+      if (animRef.current.lastReportedStep !== idx) {
+        animRef.current.lastReportedStep = idx;
+        setStepIndex(idx);
+      }
+    };
+
+    // Paint current frame immediately
+    drawAtElapsed(animRef.current.elapsedMs);
+
+    if (!isPlaying) {
+      animRef.current.lastTs = null;
+      return;
+    }
+
+    const loop = (ts: number) => {
+      if (animRef.current.lastTs === null) {
+        animRef.current.lastTs = ts;
+      }
+      const delta = Math.min(100, Math.max(0, ts - animRef.current.lastTs));
+      animRef.current.lastTs = ts;
+      animRef.current.elapsedMs = (animRef.current.elapsedMs + delta) % totalCycleMs;
+
+      drawAtElapsed(animRef.current.elapsedMs);
+      animRef.current.rafId = requestAnimationFrame(loop);
+    };
+
+    animRef.current.rafId = requestAnimationFrame(loop);
+
+    return () => {
+      if (animRef.current.rafId !== null) {
+        cancelAnimationFrame(animRef.current.rafId);
+        animRef.current.rafId = null;
+      }
+    };
+  }, [translation, isPlaying, speedMs, isFullscreenCard]);
+
+  const jumpToStep = (nextIdx: number, keepPlaying = false) => {
+    if (totalSteps <= 0) return;
+    const normalized = ((nextIdx % totalSteps) + totalSteps) % totalSteps;
+    animRef.current.elapsedMs = normalized * speedMs + speedMs * 0.25;
+    animRef.current.lastTs = null;
+    animRef.current.lastReportedStep = normalized;
+    setStepIndex(normalized);
+    setIsPlaying(keepPlaying);
+  };
+
+  const handleExportOrShareVideo = async (mode: 'share' | 'download') => {
+    if (!translation || isExportingVideo) return;
+    setIsExportingVideo(true);
+    setVideoError('');
+    setVideoNotice('Rendering smooth Sign Language video clip...');
+
+    try {
+      const exported = await exportSignActionVideo(translation, Math.min(speedMs, 1550));
+      const file = new File([exported.blob], exported.filename, { type: exported.mimeType });
+
+      if (
+        mode === 'share' &&
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [file] })
+      ) {
+        try {
+          await navigator.share({
+            files: [file],
+            title: `SilentVoice ${translation.signSystem} Sign Video`,
+            text: translation.originalSentence,
+          });
+          setVideoNotice('Sign Language video shared!');
+          setTimeout(() => setVideoNotice(''), 3200);
+          return;
+        } catch (shareErr) {
+          if (shareErr instanceof Error && shareErr.name === 'AbortError') {
+            setVideoNotice('');
+            return;
+          }
+          // Fall through to instant download if native share fails
+        }
+      }
+
+      const url = URL.createObjectURL(exported.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = exported.filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+      setVideoNotice(
+        mode === 'share'
+          ? 'Sign Language video saved — attach it directly in WhatsApp!'
+          : `Saved ${exported.filename} to your device.`
+      );
+      setTimeout(() => setVideoNotice(''), 4200);
+    } catch (err) {
+      setVideoError(err instanceof Error ? err.message : 'Unable to export Sign Language video.');
+      setVideoNotice('');
+    } finally {
+      setIsExportingVideo(false);
+    }
+  };
+
+  const selectedContact = useMemo(
+    () => contacts.find((c) => c.id === selectedContactId),
+    [contacts, selectedContactId]
+  );
+
+  const whatsappAnswerHref = useMemo(
+    () => buildWhatsAppUrl(replyDraft.trim(), selectedContact?.phone),
+    [replyDraft, selectedContact]
+  );
+
+  const handleSelectSuggestedReply = (reply: string) => {
+    setReplyDraft(reply);
+    speakText({
+      text: reply,
+      languageCode: myLanguageCode,
+      rate: speechRate,
+      pitch: speechPitch,
+    });
+  };
+
+  const handleSpeakAnswer = () => {
+    const clean = replyDraft.trim();
+    if (!clean) return;
+    onAnswerSent?.(clean);
+    speakText({
+      text: clean,
+      languageCode: myLanguageCode,
+      rate: speechRate,
+      pitch: speechPitch,
+    });
+  };
+
+  const handleQuickTranslateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = quickInput.trim();
+    if (!clean || !onTranslateSentence) return;
+    onTranslateSentence(clean);
+    setQuickInput('');
+  };
+
+  // Empty state: Ready to paste WhatsApp message or write a sentence to create AI Sign Video Action
   if (!translation) {
     return (
-      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 p-5 sm:p-6">
+      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/70 text-teal-700 dark:text-teal-300 flex items-center justify-center shrink-0">
-              <Hand className="w-5 h-5" aria-hidden="true" />
+              <Film className="w-5 h-5" aria-hidden="true" />
             </div>
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                Voice-to-Sign Language Translator (Free & Instant)
+                AI Sign Language Video Action & WhatsApp Answer
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Speak or type any complete sentence in any Indian or world language above — SilentVoice converts it into visual ISL / ASL signs to show directly to a sign-language person.
+                Write any sentence or paste a copied WhatsApp message in any language — SilentVoice animates a smooth ISL / ASL video action and lets you answer right back on WhatsApp.
               </p>
             </div>
           </div>
@@ -428,6 +342,42 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
             ))}
           </div>
         </div>
+
+        {(onTranslateSentence || onPasteWhatsAppText) && (
+          <form onSubmit={handleQuickTranslateSubmit} className="flex flex-wrap items-center gap-2 pt-1">
+            {onPasteWhatsAppText && (
+              <button
+                type="button"
+                onClick={onPasteWhatsAppText}
+                className="min-h-[44px] px-4 rounded-xl border border-emerald-600/50 bg-emerald-50/70 dark:bg-emerald-950/35 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <ClipboardPaste className="w-4 h-4 shrink-0" />
+                <span>Paste Copied WhatsApp Message</span>
+              </button>
+            )}
+
+            {onTranslateSentence && (
+              <>
+                <input
+                  type="text"
+                  value={quickInput}
+                  onChange={(e) => setQuickInput(e.target.value)}
+                  placeholder="Write any sentence (e.g. Did you eat lunch? / क्या आपने खाना खाया?)"
+                  aria-label="Write a sentence to generate an AI Sign Language video action"
+                  className="flex-1 min-w-[210px] min-h-[44px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-teal-600"
+                />
+                <button
+                  type="submit"
+                  disabled={!quickInput.trim()}
+                  className="min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-45 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Film className="w-4 h-4 shrink-0" />
+                  <span>Make Sign Video Action</span>
+                </button>
+              </>
+            )}
+          </form>
+        )}
       </section>
     );
   }
@@ -440,25 +390,27 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
     facialCue: 'Friendly attentive eye contact',
   };
 
+  const suggestedReplies = translation.suggestedReplies ?? [];
+
   const cardBody = (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Header Row */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/70 text-teal-700 dark:text-teal-300 flex items-center justify-center shrink-0">
-            <Hand className="w-5 h-5" aria-hidden="true" />
+            <Film className="w-5 h-5" aria-hidden="true" />
           </div>
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Show to Sign Language Person ({translation.signSystem})
+              AI Sign Language Video Action ({translation.signSystem})
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-1.5">
               <span>
                 {translation.fromCache
                   ? 'Instant Local Cache (Free)'
                   : translation.mode === 'online-ai'
-                  ? 'Fast AI Grammar Translation'
-                  : 'Instant Offline Sign Engine'}
+                  ? 'AI Sign Action Choreography'
+                  : 'Instant Offline Sign Action'}
               </span>
               <span aria-hidden="true">·</span>
               <span>{translation.sourceLanguageName}</span>
@@ -467,7 +419,7 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
                   <span aria-hidden="true">·</span>
                   <span className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-400">
                     <Loader2 className="w-3 h-3 animate-spin" />
-                    <span>Refining full grammar...</span>
+                    <span>Refining sign grammar & answers...</span>
                   </span>
                 </>
               )}
@@ -501,7 +453,7 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
           <button
             type="button"
             onClick={() => setIsFullscreenCard((prev) => !prev)}
-            className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             {isFullscreenCard ? (
               <>
@@ -511,108 +463,164 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
             ) : (
               <>
                 <Maximize2 className="w-3.5 h-3.5" />
-                <span>Show Full Screen</span>
+                <span>Full Screen</span>
               </>
             )}
           </button>
         </div>
       </div>
 
-      {/* Main Visual Stage */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-3 border-t border-slate-100 dark:border-slate-800 items-center">
-        {/* Left: Animated Visual Sign Illustration */}
-        <div className="lg:col-span-5 flex flex-col items-center gap-3">
-          <SignPoseDiagram
-            pose={activeStep.pose}
-            gloss={activeStep.gloss}
-            letters={activeStep.fingerspellLetters}
-          />
-
-          {/* Step Transport Controls */}
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setIsPlaying(false);
-                setStepIndex((prev) => (prev - 1 + totalSteps) % totalSteps);
-              }}
-              disabled={totalSteps <= 1}
-              className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-teal-600 inline-flex items-center justify-center disabled:opacity-40"
-              aria-label="Previous sign"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsPlaying((prev) => !prev)}
-              disabled={totalSteps <= 1}
-              className="min-h-[40px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45"
-            >
-              {isPlaying ? (
-                <>
-                  <Pause className="w-3.5 h-3.5" />
-                  <span>Pause</span>
-                </>
-              ) : (
-                <>
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>Play Signs</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setIsPlaying(false);
-                setStepIndex((prev) => (prev + 1) % totalSteps);
-              }}
-              disabled={totalSteps <= 1}
-              className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-teal-600 inline-flex items-center justify-center disabled:opacity-40"
-              aria-label="Next sign"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setStepIndex(0);
-                setIsPlaying(true);
-              }}
-              className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-teal-600 inline-flex items-center justify-center"
-              title="Replay sentence from start"
-              aria-label="Replay sign sequence"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                setSpeedMs((prev) => (prev === 1700 ? 2500 : prev === 2500 ? 1150 : 1700))
-              }
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-mono font-semibold text-slate-700 dark:text-slate-200 hover:border-teal-600 tabular-nums"
-              title="Change sign playback speed"
-            >
-              {speedMs === 2500 ? 'Slow' : speedMs === 1150 ? 'Fast' : '1.0x'}
-            </button>
+      {/* Main Animated Video Stage + Live Sign Breakdown */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-3 border-t border-slate-100 dark:border-slate-800 items-start">
+        {/* Left: 60 FPS Live Animated AI Sign Video Stage */}
+        <div className="lg:col-span-6 flex flex-col gap-3">
+          <div className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-950 shadow-xs">
+            <canvas
+              ref={canvasRef}
+              className="w-full aspect-[4/3] block"
+              role="img"
+              aria-label={`Animated ${translation.signSystem} sign language video action for: ${translation.originalSentence}`}
+            />
           </div>
+
+          {/* Clickable Timeline Progress Bar */}
+          <div
+            className="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden cursor-pointer"
+            role="progressbar"
+            aria-label="Sign action video progress"
+            aria-valuemin={1}
+            aria-valuemax={Math.max(1, totalSteps)}
+            aria-valuenow={stepIndex + 1}
+            onClick={(e) => {
+              if (totalSteps <= 0) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const ratio = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
+              const targetIdx = Math.floor(ratio * totalSteps);
+              jumpToStep(targetIdx, isPlaying);
+            }}
+          >
+            <div
+              ref={progressBarRef}
+              className="h-full bg-teal-600 dark:bg-teal-400 transition-[width] duration-75"
+              style={{ width: `${((stepIndex + 1) / Math.max(1, totalSteps)) * 100}%` }}
+            />
+          </div>
+
+          {/* Transport + Export Sign Video Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => jumpToStep(stepIndex - 1, false)}
+                disabled={totalSteps <= 1}
+                className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-teal-600 inline-flex items-center justify-center disabled:opacity-40"
+                aria-label="Previous sign"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsPlaying((prev) => !prev)}
+                className="min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                {isPlaying ? (
+                  <>
+                    <Pause className="w-3.5 h-3.5" />
+                    <span>Pause</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>Play Video</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => jumpToStep(stepIndex + 1, false)}
+                disabled={totalSteps <= 1}
+                className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-teal-600 inline-flex items-center justify-center disabled:opacity-40"
+                aria-label="Next sign"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => jumpToStep(0, true)}
+                className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-teal-600 inline-flex items-center justify-center"
+                title="Replay video from start"
+                aria-label="Replay sign video"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setSpeedMs((prev) => (prev === 1650 ? 2350 : prev === 2350 ? 1150 : 1650))
+                }
+                className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-mono font-semibold text-slate-700 dark:text-slate-200 hover:border-teal-600 tabular-nums whitespace-nowrap shrink-0"
+                title="Change sign video playback speed"
+              >
+                {speedMs === 2350 ? '0.7x' : speedMs === 1150 ? '1.4x' : '1.0x'}
+              </button>
+            </div>
+
+            {/* Export / Share Real Sign Video File */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleExportOrShareVideo('share')}
+                disabled={isExportingVideo}
+                className="min-h-[44px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
+              >
+                {isExportingVideo ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Share2 className="w-3.5 h-3.5" />
+                )}
+                <span>{isExportingVideo ? 'Rendering...' : 'Share Sign Video'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleExportOrShareVideo('download')}
+                disabled={isExportingVideo}
+                className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-200 dark:border-slate-700 hover:border-teal-600 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center disabled:opacity-50"
+                title="Download Sign Language Video Clip"
+                aria-label="Download Sign Language Video Clip"
+              >
+                <Download className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {videoNotice && (
+            <p className="text-xs font-medium text-teal-800 dark:text-teal-300 bg-teal-50/80 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-900/60 rounded-xl px-3 py-2">
+              {videoNotice}
+            </p>
+          )}
+          {videoError && (
+            <p className="text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-xl px-3 py-2">
+              {videoError}
+            </p>
+          )}
         </div>
 
-        {/* Right: Huge Readable Gloss + Hand Motion + Facial Grammar */}
-        <div className="lg:col-span-7 space-y-4">
+        {/* Right: Active Sign Gloss + Hand Motion + Full Sequence Selector */}
+        <div className="lg:col-span-6 space-y-4">
           <div>
             <p className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-              Sign {stepIndex + 1} of {totalSteps} · Spoken word: “{activeStep.spokenWord}”
+              Sign {stepIndex + 1} of {totalSteps} · Word: “{activeStep.spokenWord}”
             </p>
             <p className="mt-1 text-3xl sm:text-4xl font-display font-bold tracking-tight text-teal-800 dark:text-teal-300">
               {activeStep.gloss}
             </p>
           </div>
 
-          {/* Fingerspelling Letters Row when spelling custom words/names */}
           {activeStep.fingerspellLetters && activeStep.fingerspellLetters.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               {activeStep.fingerspellLetters.map((letter, idx) => (
@@ -629,7 +637,7 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
           <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
             <div>
               <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                How to Sign ({translation.signSystem})
+                Action Breakdown ({translation.signSystem})
               </h3>
               <p className="mt-0.5 text-sm sm:text-base text-slate-900 dark:text-slate-100 leading-relaxed">
                 {activeStep.handMotion}
@@ -646,12 +654,16 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
             </div>
           </div>
 
-          {/* Complete Sentence & Clickable Sign Sequence Timeline */}
+          {/* Complete Sentence & Clickable Sign Sequence Steps */}
           <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Complete sentence: <span className="font-semibold text-slate-900 dark:text-slate-100">{translation.originalSentence}</span>
+              Message:{' '}
+              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                {translation.originalSentence}
+              </span>
               {translation.englishMeaning &&
-                translation.englishMeaning.toLowerCase() !== translation.originalSentence.toLowerCase() && (
+                translation.englishMeaning.toLowerCase() !==
+                  translation.originalSentence.toLowerCase() && (
                   <span> ({translation.englishMeaning})</span>
                 )}
             </p>
@@ -661,10 +673,7 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
                 <button
                   key={`${step.gloss}-${idx}`}
                   type="button"
-                  onClick={() => {
-                    setStepIndex(idx);
-                    setIsPlaying(false);
-                  }}
+                  onClick={() => jumpToStep(idx, false)}
                   className={`min-h-[38px] px-3 py-1 rounded-xl border text-xs font-semibold transition-colors ${
                     idx === stepIndex
                       ? 'bg-teal-700 border-teal-700 text-white'
@@ -676,10 +685,135 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
               ))}
             </div>
 
-            <p className="text-xs text-slate-500 dark:text-slate-400 pt-1">
+            <p className="text-xs text-slate-500 dark:text-slate-400 pt-0.5">
               {translation.facialGrammarSummary}
             </p>
           </div>
+        </div>
+      </div>
+
+      {/* Direct User Answer Loop: Answer This Message on WhatsApp or in Sign Video */}
+      <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Your Answer to This Message ({myLanguageName})
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Tap a smart answer or write your own reply to send straight back on WhatsApp, speak aloud, or show as Sign Video.
+            </p>
+          </div>
+
+          {onPasteWhatsAppText && (
+            <button
+              type="button"
+              onClick={onPasteWhatsAppText}
+              className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-teal-600 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <ClipboardPaste className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+              <span>Paste New WhatsApp Msg</span>
+            </button>
+          )}
+        </div>
+
+        {/* Contextual AI / Offline Smart Answers */}
+        {suggestedReplies.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {suggestedReplies.map((reply) => (
+              <button
+                key={reply}
+                type="button"
+                onClick={() => handleSelectSuggestedReply(reply)}
+                className={`min-h-[42px] px-3.5 py-1.5 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  replyDraft === reply
+                    ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200'
+                    : 'border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 text-slate-800 dark:text-slate-100 hover:border-teal-600'
+                }`}
+              >
+                <Send className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+                <span>{reply}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Answer Input + Contact Picker + WhatsApp / Speak / Sign Reply Actions */}
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={replyDraft}
+            onChange={(e) => setReplyDraft(e.target.value)}
+            placeholder="Write your answer here to reply on WhatsApp or convert to Sign Video..."
+            aria-label="Your answer to this message"
+            className="flex-1 min-w-[200px] min-h-[44px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-emerald-600"
+          />
+
+          {contacts.length > 0 && (
+            <select
+              value={selectedContactId}
+              onChange={(e) => setSelectedContactId(e.target.value)}
+              aria-label="Select WhatsApp contact to answer"
+              className="min-h-[44px] max-w-[150px] px-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-100 truncate"
+            >
+              <option value="">Any WhatsApp</option>
+              {contacts.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button
+            type="button"
+            onClick={handleSpeakAnswer}
+            disabled={!replyDraft.trim()}
+            className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-teal-600 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 disabled:opacity-40 whitespace-nowrap shrink-0"
+          >
+            <Volume2 className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+            <span>Speak</span>
+          </button>
+
+          {onConvertReplyToSign && (
+            <button
+              type="button"
+              onClick={() => {
+                const clean = replyDraft.trim();
+                if (!clean) return;
+                onAnswerSent?.(clean);
+                onConvertReplyToSign(clean);
+              }}
+              disabled={!replyDraft.trim()}
+              className="min-h-[44px] px-3.5 rounded-xl border border-teal-600/60 bg-teal-50/70 dark:bg-teal-950/40 hover:bg-teal-100/80 dark:hover:bg-teal-950 text-teal-900 dark:text-teal-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-40 whitespace-nowrap shrink-0"
+            >
+              <Hand className="w-4 h-4 shrink-0" />
+              <span>Sign My Answer</span>
+            </button>
+          )}
+
+          <a
+            href={replyDraft.trim() ? whatsappAnswerHref : '#'}
+            target={replyDraft.trim() ? '_blank' : undefined}
+            rel="noopener noreferrer"
+            onClick={(e) => {
+              if (!replyDraft.trim()) {
+                e.preventDefault();
+                return;
+              }
+              onAnswerSent?.(replyDraft.trim());
+            }}
+            aria-disabled={!replyDraft.trim()}
+            className={`min-h-[44px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+              replyDraft.trim()
+                ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-400 pointer-events-none'
+            }`}
+          >
+            <MessageCircle className="w-4 h-4 shrink-0" />
+            <span>
+              Answer on WhatsApp{selectedContact ? ` · ${selectedContact.name}` : ''}
+            </span>
+          </a>
         </div>
       </div>
     </div>
@@ -691,9 +825,9 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
         className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs p-4 sm:p-8 flex items-center justify-center overflow-y-auto"
         role="dialog"
         aria-modal="true"
-        aria-label="Full screen Sign Language display"
+        aria-label="Full screen AI Sign Language Video Action"
       >
-        <div className="w-full max-w-4xl rounded-3xl bg-white dark:bg-slate-900 border border-teal-500/50 p-6 sm:p-8 shadow-2xl">
+        <div className="w-full max-w-5xl rounded-3xl bg-white dark:bg-slate-900 border border-teal-500/50 p-6 sm:p-8 shadow-2xl">
           {cardBody}
         </div>
       </div>

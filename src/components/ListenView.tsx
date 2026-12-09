@@ -175,6 +175,7 @@ export const ListenView: React.FC<ListenViewProps> = ({
         sentence: clean,
         sourceLanguageName: langLabel,
         signSystem: targetSys,
+        replyLanguageCode: myLang.code,
       });
       setSignTranslation(instantOffline);
 
@@ -198,6 +199,7 @@ export const ListenView: React.FC<ListenViewProps> = ({
           body: JSON.stringify({
             sentence: clean,
             sourceLanguageName: langLabel,
+            replyLanguageName: myLang.name,
             signSystem: targetSys,
             provider: settings.preferredProvider,
           }),
@@ -218,6 +220,8 @@ export const ListenView: React.FC<ListenViewProps> = ({
     },
     [
       isOnline,
+      myLang.code,
+      myLang.name,
       onlineAiAvailable,
       partnerLang.name,
       settings.preferredProvider,
@@ -345,10 +349,15 @@ export const ListenView: React.FC<ListenViewProps> = ({
     onAddConversationTurn('partner', clean, partnerLang.code);
   };
 
+  const translateAndRecordRef = useRef(translateAndRecordPartnerTurn);
+  translateAndRecordRef.current = translateAndRecordPartnerTurn;
+
   const stopListening = () => {
     shouldKeepListeningRef.current = false;
     setIsListening(false);
     setInterimCaption('');
+    setVisualAlertActive(false);
+    setAudioLevel(0);
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
@@ -370,7 +379,7 @@ export const ListenView: React.FC<ListenViewProps> = ({
 
     if (!SpeechRec) {
       setStatusError(
-        'Live voice-to-text is not supported by this browser engine. Try Chrome/Edge/Safari, or let your conversation partner type below.'
+        'Live voice-to-text is not supported by this browser engine. Try Chrome/Edge/Safari, or type/paste below.'
       );
       return;
     }
@@ -379,7 +388,10 @@ export const ListenView: React.FC<ListenViewProps> = ({
       const rec = new SpeechRec();
       rec.continuous = true;
       rec.interimResults = true;
-      rec.lang = settings.partnerLanguageCode;
+      // Regional Indian dialects without native Web Speech packs automatically use their supported Indian fallback locale
+      const recognitionLang = partnerLang.ttsFallback || settings.partnerLanguageCode || 'en-IN';
+      rec.lang = recognitionLang;
+      let triedFallbackLang = false;
 
       rec.onstart = () => {
         setIsListening(true);
@@ -387,11 +399,13 @@ export const ListenView: React.FC<ListenViewProps> = ({
 
       rec.onresult = (event) => {
         let interim = '';
+        setVisualAlertActive(true);
+        setAudioLevel(0.65);
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const result = event.results[i];
           const text = result[0]?.transcript ?? '';
           if (result.isFinal) {
-            void translateAndRecordPartnerTurn(text);
+            void translateAndRecordRef.current(text);
           } else {
             interim += text;
           }
@@ -405,9 +419,12 @@ export const ListenView: React.FC<ListenViewProps> = ({
           shouldKeepListeningRef.current = false;
           setIsListening(false);
           stopAudioMeter();
+        } else if (ev.error === 'language-not-supported' && !triedFallbackLang) {
+          triedFallbackLang = true;
+          rec.lang = settings.partnerLanguageCode.endsWith('-IN') ? 'hi-IN' : 'en-IN';
         } else if (ev.error === 'network') {
           setStatusError(
-            'Browser speech recognition requires device offline voice packs or an active connection. Your partner can also type directly below.'
+            'Browser speech recognition requires device offline voice packs or an active connection. You can also type or paste WhatsApp messages below.'
           );
         } else if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
           setStatusError(`Voice capture note: ${ev.error}`);
@@ -415,6 +432,8 @@ export const ListenView: React.FC<ListenViewProps> = ({
       };
 
       rec.onend = () => {
+        setVisualAlertActive(false);
+        setAudioLevel(0);
         if (shouldKeepListeningRef.current) {
           try {
             rec.start();
@@ -429,7 +448,12 @@ export const ListenView: React.FC<ListenViewProps> = ({
       recognitionRef.current = rec;
       shouldKeepListeningRef.current = true;
       rec.start();
-      void startAudioMeter();
+
+      // Avoid opening a second parallel getUserMedia mic stream on mobile phones where OS locks mic to one consumer
+      const isMobileDevice = /android|iphone|ipad|ipod/i.test(navigator.userAgent);
+      if (!isMobileDevice) {
+        void startAudioMeter();
+      }
     } catch (err) {
       setStatusError(err instanceof Error ? err.message : 'Unable to start voice-to-text.');
       setIsListening(false);
@@ -527,6 +551,7 @@ export const ListenView: React.FC<ListenViewProps> = ({
         body: JSON.stringify({
           audioDataUrl,
           sourceLanguageName: partnerLang.name,
+          replyLanguageName: myLang.name,
           signSystem,
         }),
       });
@@ -752,6 +777,27 @@ export const ListenView: React.FC<ListenViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* AI Sign Language Video Action & Direct WhatsApp Answer Loop */}
+      <SignLanguagePlayer
+        translation={signTranslation}
+        signSystem={signSystem}
+        isEnhancing={isEnhancingSign}
+        onChangeSignSystem={handleChangeSignSystem}
+        onTranslateSentence={(text) => void translateAndRecordPartnerTurn(text)}
+        onPasteWhatsAppText={() => void handlePasteWhatsAppText()}
+        myLanguageCode={myLang.code}
+        myLanguageName={myLang.nativeName}
+        speechRate={settings.speechRate}
+        speechPitch={settings.speechPitch}
+        contacts={contacts}
+        replyDraft={whatsappReplyDraft}
+        onChangeReplyDraft={setWhatsappReplyDraft}
+        selectedContactId={selectedReplyContactId}
+        onChangeSelectedContactId={setSelectedReplyContactId}
+        onAnswerSent={(reply) => onAddConversationTurn('me', reply, settings.languageCode)}
+        onConvertReplyToSign={(reply) => void convertSentenceToSign(reply, signSystem, myLang.name)}
+      />
 
       {/* Main Split: Live Caption Display + Two-Way Conversation */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
@@ -1140,14 +1186,6 @@ export const ListenView: React.FC<ListenViewProps> = ({
           )}
         </div>
       </div>
-
-      {/* Free & Instant Voice-to-Sign Language Visual Translator (ISL & ASL) */}
-      <SignLanguagePlayer
-        translation={signTranslation}
-        signSystem={signSystem}
-        isEnhancing={isEnhancingSign}
-        onChangeSignSystem={handleChangeSignSystem}
-      />
 
       {/* Jarvis Explain for Heard Speech Captions */}
       <JarvisExplainPanel
