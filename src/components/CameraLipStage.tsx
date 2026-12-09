@@ -74,6 +74,33 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
   const frameBufferRef = useRef<string[]>([]);
   const lastFrameSnapRef = useRef(0);
 
+  // Stable refs so parent re-renders never tear down the active 16 FPS vision loop
+  const onCaptureCompleteRef = useRef(onCaptureComplete);
+  const isProcessingRef = useRef(isProcessing);
+  const captureFramesForOnlineRef = useRef(captureFramesForOnline);
+  const mirrorFrontCameraRef = useRef(mirrorFrontCamera);
+  const facingModeRef = useRef(facingMode);
+  const autoReadEnabledRef = useRef(autoReadEnabled);
+
+  useEffect(() => {
+    onCaptureCompleteRef.current = onCaptureComplete;
+  }, [onCaptureComplete]);
+  useEffect(() => {
+    isProcessingRef.current = isProcessing;
+  }, [isProcessing]);
+  useEffect(() => {
+    captureFramesForOnlineRef.current = captureFramesForOnline;
+  }, [captureFramesForOnline]);
+  useEffect(() => {
+    mirrorFrontCameraRef.current = mirrorFrontCamera;
+  }, [mirrorFrontCamera]);
+  useEffect(() => {
+    facingModeRef.current = facingMode;
+  }, [facingMode]);
+  useEffect(() => {
+    autoReadEnabledRef.current = autoReadEnabled;
+  }, [autoReadEnabled]);
+
   // Hands-free Auto-Check motion tracker (lips + full face + sign language hands)
   const autoActiveRef = useRef(false);
   const autoSpeakingStartRef = useRef(0);
@@ -92,63 +119,84 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+    capturingRef.current = false;
     autoActiveRef.current = false;
+    setIsCapturing(false);
     setAutoDetectingMotion(false);
     setCameraState('idle');
   }, []);
 
-  const snapFullFrame = useCallback(
-    (video: HTMLVideoElement) => {
-      const snap = snapshotCanvasRef.current;
-      const sCtx = snap?.getContext('2d');
-      if (!snap || !sCtx) return;
-      sCtx.save();
-      if (facingMode === 'user' && mirrorFrontCamera) {
-        sCtx.translate(snap.width, 0);
-        sCtx.scale(-1, 1);
+  const snapFullFrame = useCallback((video: HTMLVideoElement) => {
+    const snap = snapshotCanvasRef.current;
+    const sCtx = snap?.getContext('2d');
+    if (!snap || !sCtx || video.readyState < 2) return;
+    sCtx.save();
+    if (facingModeRef.current === 'user' && mirrorFrontCameraRef.current) {
+      sCtx.translate(snap.width, 0);
+      sCtx.scale(-1, 1);
+    }
+    sCtx.drawImage(video, 0, 0, snap.width, snap.height);
+    sCtx.restore();
+    frameBufferRef.current.push(snap.toDataURL('image/jpeg', 0.82));
+  }, []);
+
+  const finishCapture = useCallback(
+    (forceManual = false) => {
+      capturingRef.current = false;
+      autoActiveRef.current = false;
+      setAutoDetectingMotion(false);
+      setIsCapturing(false);
+      setCaptureProgress(0);
+
+      // Ensure at least 1 crisp frame is always available for online lip-reading
+      if (
+        captureFramesForOnlineRef.current &&
+        frameBufferRef.current.length === 0 &&
+        videoRef.current
+      ) {
+        snapFullFrame(videoRef.current);
       }
-      sCtx.drawImage(video, 0, 0, snap.width, snap.height);
-      sCtx.restore();
-      frameBufferRef.current.push(snap.toDataURL('image/jpeg', 0.66));
+
+      const rawSeq = seqBufferRef.current.slice();
+      const snappedFrames = frameBufferRef.current.slice();
+      // Immediately clear volatile RAM buffers
+      seqBufferRef.current = [];
+      frameBufferRef.current = [];
+
+      if (rawSeq.length < (forceManual ? 1 : 2) && snappedFrames.length === 0) return;
+
+      const normalized = normalizeSequence(
+        rawSeq.length > 0 ? rawSeq : [[0.25, 0.5, 0.35, 0, 0, 0.15, 0.05, 0.1, 0.4]],
+        24
+      );
+      const summary = summarizeKinematics(normalized);
+      onCaptureCompleteRef.current({
+        sequence: normalized,
+        summary,
+        frames: snappedFrames,
+        cameraFacing: facingModeRef.current,
+      });
     },
-    [facingMode, mirrorFrontCamera]
+    [snapFullFrame]
   );
 
-  const finishCapture = useCallback(() => {
-    capturingRef.current = false;
-    autoActiveRef.current = false;
-    setAutoDetectingMotion(false);
-    setIsCapturing(false);
-    setCaptureProgress(0);
-
-    const rawSeq = seqBufferRef.current.slice();
-    const snappedFrames = frameBufferRef.current.slice();
-    // Immediately clear volatile RAM buffers
-    seqBufferRef.current = [];
-    frameBufferRef.current = [];
-
-    if (rawSeq.length < 4) return;
-
-    const normalized = normalizeSequence(rawSeq, 24);
-    const summary = summarizeKinematics(normalized);
-    onCaptureComplete({
-      sequence: normalized,
-      summary,
-      frames: snappedFrames,
-      cameraFacing: facingMode,
-    });
-  }, [facingMode, onCaptureComplete]);
-
   const startCapture = useCallback(() => {
-    if (capturingRef.current || isProcessing) return;
+    if (capturingRef.current || isProcessingRef.current) return;
     seqBufferRef.current = [];
     frameBufferRef.current = [];
     captureStartRef.current = performance.now();
     lastFrameSnapRef.current = 0;
+    autoActiveRef.current = false;
+    setAutoDetectingMotion(false);
     capturingRef.current = true;
     setIsCapturing(true);
     setCaptureProgress(0);
-  }, [isProcessing]);
+    // Capture first frame right away so fast lip openings at the start of a word are never missed
+    if (captureFramesForOnlineRef.current && videoRef.current) {
+      snapFullFrame(videoRef.current);
+      lastFrameSnapRef.current = performance.now();
+    }
+  }, [snapFullFrame]);
 
   const startCamera = useCallback(
     async (targetFacing: 'user' | 'environment') => {
@@ -192,6 +240,8 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
           await video.play();
         }
         setCameraState('active');
+        // Brief warm-up cooldown so camera auto-exposure settling does not false-trigger
+        autoCooldownUntilRef.current = performance.now() + 650;
         if (mode === 'recognize') {
           setAutoReadEnabled(true);
         }
@@ -234,8 +284,8 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
     }
     if (!snapshotCanvasRef.current) {
       const s = document.createElement('canvas');
-      s.width = 320;
-      s.height = 240;
+      s.width = 512;
+      s.height = 384;
       snapshotCanvasRef.current = s;
     }
 
@@ -252,7 +302,7 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
           const wCtx = work.getContext('2d', { willReadFrequently: true });
           if (wCtx) {
             wCtx.save();
-            if (facingMode === 'user' && mirrorFrontCamera) {
+            if (facingModeRef.current === 'user' && mirrorFrontCameraRef.current) {
               wCtx.translate(work.width, 0);
               wCtx.scale(-1, 1);
             }
@@ -273,30 +323,30 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
               const elapsed = now - captureStartRef.current;
               setCaptureProgress(Math.min(100, Math.round((elapsed / captureDurationMs) * 100)));
 
-              // Capture up to 4 full-frame keyframes (complete face + lips + sign hands) for Online AI
+              // Capture up to 5 crisp 512x384 keyframes (complete face + lips + sign hands) for Online AI
               if (
-                captureFramesForOnline &&
-                frameBufferRef.current.length < 4 &&
-                now - lastFrameSnapRef.current >= captureDurationMs / 4.2
+                captureFramesForOnlineRef.current &&
+                frameBufferRef.current.length < 5 &&
+                now - lastFrameSnapRef.current >= captureDurationMs / 5.2
               ) {
                 lastFrameSnapRef.current = now;
                 snapFullFrame(video);
               }
 
               if (elapsed >= captureDurationMs) {
-                finishCapture();
+                finishCapture(true);
               }
             } else if (
-              autoReadEnabled &&
+              autoReadEnabledRef.current &&
               mode === 'recognize' &&
-              !isProcessing &&
+              !isProcessingRef.current &&
               now > autoCooldownUntilRef.current
             ) {
-              // Direct Auto-Check: detects lip articulation, facial expressions, OR ISL/ASL hand signs on either camera
+              // Direct Auto-Check: tuned to pick up gentle silent lip movements, facial expressions, OR ISL/ASL hand signs
               const activeMotion =
-                feat.frameDiffEnergy > 0.12 ||
-                feat.peripheralMotion > 0.16 ||
-                feat.upperFaceMotion > 0.17;
+                feat.frameDiffEnergy > 0.065 ||
+                feat.peripheralMotion > 0.14 ||
+                feat.upperFaceMotion > 0.14;
 
               if (activeMotion) {
                 if (!autoActiveRef.current) {
@@ -306,36 +356,40 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
                   seqBufferRef.current = [];
                   frameBufferRef.current = [];
                   lastFrameSnapRef.current = 0;
+                  if (captureFramesForOnlineRef.current) {
+                    snapFullFrame(video);
+                    lastFrameSnapRef.current = now;
+                  }
                 }
                 autoLastEnergyTimeRef.current = now;
                 seqBufferRef.current.push(featureToVector(feat));
 
                 if (
-                  captureFramesForOnline &&
-                  frameBufferRef.current.length < 4 &&
-                  now - lastFrameSnapRef.current >= 380
+                  captureFramesForOnlineRef.current &&
+                  frameBufferRef.current.length < 5 &&
+                  now - lastFrameSnapRef.current >= 320
                 ) {
                   lastFrameSnapRef.current = now;
                   snapFullFrame(video);
                 }
 
-                // Auto-complete rapidly during continuous signing or speaking so explain & speak feels instant
+                // Auto-complete rapidly during continuous signing or lip-speaking so written output & voice feel instant
                 const speechDuration = now - autoSpeakingStartRef.current;
-                if (speechDuration >= 1850) {
+                if (speechDuration >= 1950) {
                   autoActiveRef.current = false;
                   setAutoDetectingMotion(false);
-                  autoCooldownUntilRef.current = now + 1300;
-                  finishCapture();
+                  autoCooldownUntilRef.current = now + 1150;
+                  finishCapture(false);
                 }
               } else if (autoActiveRef.current) {
                 const silenceDuration = now - autoLastEnergyTimeRef.current;
                 const speechDuration = now - autoSpeakingStartRef.current;
-                if (silenceDuration > 450 && speechDuration > 400) {
+                if (silenceDuration > 420 && speechDuration >= 240) {
                   autoActiveRef.current = false;
                   setAutoDetectingMotion(false);
-                  autoCooldownUntilRef.current = now + 1300;
-                  finishCapture();
-                } else if (silenceDuration > 480) {
+                  autoCooldownUntilRef.current = now + 1150;
+                  finishCapture(false);
+                } else if (silenceDuration > 520) {
                   autoActiveRef.current = false;
                   setAutoDetectingMotion(false);
                   seqBufferRef.current = [];
@@ -354,18 +408,7 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     };
-  }, [
-    autoReadEnabled,
-    cameraState,
-    captureDurationMs,
-    captureFramesForOnline,
-    facingMode,
-    finishCapture,
-    isProcessing,
-    mirrorFrontCamera,
-    mode,
-    snapFullFrame,
-  ]);
+  }, [cameraState, captureDurationMs, finishCapture, mode, snapFullFrame]);
 
   const handleFlipCamera = () => {
     const next = facingMode === 'user' ? 'environment' : 'user';
@@ -527,7 +570,7 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
             <>
               <button
                 type="button"
-                onClick={isCapturing ? finishCapture : startCapture}
+                onClick={isCapturing ? () => finishCapture(true) : startCapture}
                 disabled={isProcessing}
                 className={`flex-1 min-w-[180px] min-h-[48px] px-5 py-2.5 rounded-xl font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
                   isCapturing
@@ -538,7 +581,7 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
                 {isProcessing ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Explaining & Speaking...</span>
+                    <span>Reading Lips & Writing Answer...</span>
                   </>
                 ) : isCapturing ? (
                   <>
@@ -548,7 +591,7 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
                 ) : (
                   <>
                     <Play className="w-4 h-4 fill-current" />
-                    <span>{actionLabel ?? 'Read Face, Lips & Signs (1.8s)'}</span>
+                    <span>{actionLabel ?? 'Read Face, Lips & Signs (2.0s)'}</span>
                   </>
                 )}
               </button>
@@ -642,7 +685,11 @@ export const CameraLipStage: React.FC<CameraLipStageProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
           <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
             <span>
-              Lips {liveFeatures ? `${Math.round(liveFeatures.mouthAperture * 100)}%` : '—'}
+              Lip motion {liveFeatures ? `${Math.round(liveFeatures.frameDiffEnergy * 100)}%` : '—'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Mouth open {liveFeatures ? `${Math.round(liveFeatures.mouthAperture * 100)}%` : '—'}
             </span>
             <span aria-hidden="true">·</span>
             <span>

@@ -180,6 +180,8 @@ export interface ConversationTurn {
 export interface RecognitionResult {
   transcript: string;
   englishMeaning?: string;
+  writtenAnswer?: string;
+  suggestedReplies?: string[];
   visemeSequence: string;
   faceExpression?: string;
   signLanguage?: string;

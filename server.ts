@@ -87,7 +87,7 @@ async function withGeminiRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise
     } catch (err) {
       lastError = err;
       if (attempt < maxRetries && isTransientApiError(err)) {
-        const delayMs = 700 * Math.pow(2, attempt);
+        const delayMs = 650 * Math.pow(2, attempt);
         await new Promise((resolve) => setTimeout(resolve, delayMs));
         continue;
       }
@@ -95,6 +95,51 @@ async function withGeminiRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise
     }
   }
   throw lastError;
+}
+
+/**
+ * Calls gemini-4-hydrogen first, and automatically falls back to free-tier gemini-3.1-flash-lite
+ * if gemini-4-hydrogen hits a transient 429/503 burst, keeping lip-reading and sign translation ultra-fast.
+ */
+async function generateGeminiJsonWithFallback(
+  ai: GoogleGenAI,
+  contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'],
+  responseSchema: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  try {
+    const response = await withGeminiRetry(
+      () =>
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema,
+          },
+        }),
+      1
+    );
+    return extractJsonObject(response.text ?? '{}');
+  } catch (err) {
+    if (!isTransientApiError(err)) {
+      throw err;
+    }
+    const fallbackResponse = await withGeminiRetry(
+      () =>
+        ai.models.generateContent({
+          model: 'gemini-3.1-flash-lite',
+          contents,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+            responseMimeType: 'application/json',
+            responseSchema,
+          },
+        }),
+      1
+    );
+    return extractJsonObject(fallbackResponse.text ?? '{}');
+  }
 }
 
 function formatReadableError(err: unknown, fallback: string): string {
@@ -324,8 +369,10 @@ app.post('/api/lip-read', async (req, res) => {
       `Measured on-device kinematics: avgAperture=${Number(kin.avgAperture ?? 0).toFixed(2)}, peakAperture=${Number(kin.peakAperture ?? 0).toFixed(2)}, syllables=${Number(kin.syllableBursts ?? 0)}, motion=${String(kin.motionDirection ?? 'steady')}, gesture=${String(kin.detectedGesture ?? 'None')}, faceCue=${String(kin.faceExpression ?? 'Neutral')}, signCue=${String(kin.signLanguageCue ?? 'None')}.`,
       'Recognize ISL & ASL signs (e.g., water cup/W-chin, help fist-on-palm, thank you chin-out, food fingers-to-mouth, pain pointing/grimace, yes nod/fist-nod, no head-shake/index-middle-tap, namaste joined palms, stop/wait raised palm, family/phone handshape) combined with full facial expression and lip shapes.',
       'Return strict JSON with keys:',
-      '- transcript (string): natural phrase in target language',
+      '- transcript (string): natural, non-empty phrase in target language that best matches the observed lip shapes, face expression, and signs (NEVER return an empty string)',
       '- englishMeaning (string): concise English meaning',
+      `- writtenAnswer (string): A clear, warm, helpful written reply / answer in ${languageName} responding directly to what the person just mouthed or signed (if they asked a question, answer it clearly; if they stated a need, confirm and assist clearly)`,
+      `- suggestedReplies (array of 3 strings): 3 short natural written replies in ${languageName} ready to tap, speak aloud, or send on WhatsApp`,
       '- visemeSequence (string): concise observed lip movement cue',
       '- faceExpression (string): concise complete facial expression description (eyes, eyebrows, emotion/tone)',
       '- signLanguage (string): concise ISL/ASL hand sign or gesture recognized (or "None")',
@@ -340,44 +387,41 @@ app.post('/api/lip-read', async (req, res) => {
     const { data, providerUsed } = await runWithProviderFallback(requestedProvider, async (provider) => {
       if (provider === 'gemini') {
         const ai = getGeminiClient();
-        const response = await withGeminiRetry(() =>
-          ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: {
-              parts: [...imageParts, { text: promptText }],
+        return generateGeminiJsonWithFallback(
+          ai,
+          {
+            parts: [...imageParts, { text: promptText }],
+          },
+          {
+            type: Type.OBJECT,
+            properties: {
+              transcript: { type: Type.STRING },
+              englishMeaning: { type: Type.STRING },
+              writtenAnswer: { type: Type.STRING },
+              suggestedReplies: { type: Type.ARRAY, items: { type: Type.STRING } },
+              visemeSequence: { type: Type.STRING },
+              faceExpression: { type: Type.STRING },
+              signLanguage: { type: Type.STRING },
+              gesture: { type: Type.STRING },
+              fastExplanation: { type: Type.STRING },
+              confidence: { type: Type.INTEGER },
+              alternatives: { type: Type.ARRAY, items: { type: Type.STRING } },
             },
-            config: {
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  transcript: { type: Type.STRING },
-                  englishMeaning: { type: Type.STRING },
-                  visemeSequence: { type: Type.STRING },
-                  faceExpression: { type: Type.STRING },
-                  signLanguage: { type: Type.STRING },
-                  gesture: { type: Type.STRING },
-                  fastExplanation: { type: Type.STRING },
-                  confidence: { type: Type.INTEGER },
-                  alternatives: { type: Type.ARRAY, items: { type: Type.STRING } },
-                },
-                required: [
-                  'transcript',
-                  'englishMeaning',
-                  'visemeSequence',
-                  'faceExpression',
-                  'signLanguage',
-                  'gesture',
-                  'fastExplanation',
-                  'confidence',
-                  'alternatives',
-                ],
-              },
-            },
-          })
+            required: [
+              'transcript',
+              'englishMeaning',
+              'writtenAnswer',
+              'suggestedReplies',
+              'visemeSequence',
+              'faceExpression',
+              'signLanguage',
+              'gesture',
+              'fastExplanation',
+              'confidence',
+              'alternatives',
+            ],
+          }
         );
-        return JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
       }
 
       if (provider === 'grok') {
@@ -403,8 +447,40 @@ app.post('/api/lip-read', async (req, res) => {
       });
     });
 
+    const cleanTranscript =
+      typeof data.transcript === 'string' && data.transcript.trim().length > 0
+        ? data.transcript.trim()
+        : typeof data.englishMeaning === 'string' && data.englishMeaning.trim().length > 0
+        ? data.englishMeaning.trim()
+        : 'Hello, I understand you.';
+
+    const cleanWrittenAnswer =
+      typeof data.writtenAnswer === 'string' && data.writtenAnswer.trim().length > 0
+        ? data.writtenAnswer.trim()
+        : typeof data.fastExplanation === 'string' && data.fastExplanation.trim().length > 0
+        ? data.fastExplanation.trim()
+        : `Understood: ${cleanTranscript}`;
+
+    const cleanSuggestedReplies = Array.isArray(data.suggestedReplies)
+      ? data.suggestedReplies.filter((r): r is string => typeof r === 'string' && r.trim().length > 0).slice(0, 4)
+      : [];
+
     res.json({
       ...data,
+      transcript: cleanTranscript,
+      englishMeaning:
+        typeof data.englishMeaning === 'string' && data.englishMeaning.trim().length > 0
+          ? data.englishMeaning.trim()
+          : cleanTranscript,
+      writtenAnswer: cleanWrittenAnswer,
+      suggestedReplies: cleanSuggestedReplies,
+      alternatives: Array.isArray(data.alternatives)
+        ? data.alternatives.filter((a): a is string => typeof a === 'string' && a.trim().length > 0).slice(0, 3)
+        : [],
+      confidence:
+        typeof data.confidence === 'number' && Number.isFinite(data.confidence)
+          ? Math.max(10, Math.min(100, Math.round(data.confidence)))
+          : 78,
       providerUsed,
     });
   } catch (err: unknown) {
@@ -712,42 +788,31 @@ app.post('/api/speech-to-sign', async (req, res) => {
     const { data, providerUsed } = await runWithProviderFallback(requestedProvider, async (prov) => {
       if (prov === 'gemini') {
         const ai = getGeminiClient();
-        const response = await withGeminiRetry(() =>
-          ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: prompt,
-            config: {
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-              responseMimeType: 'application/json',
-              responseSchema: {
+        return generateGeminiJsonWithFallback(ai, prompt, {
+          type: Type.OBJECT,
+          properties: {
+            englishMeaning: { type: Type.STRING },
+            glossSentence: { type: Type.STRING },
+            facialGrammarSummary: { type: Type.STRING },
+            suggestedReplies: { type: Type.ARRAY, items: { type: Type.STRING } },
+            steps: {
+              type: Type.ARRAY,
+              items: {
                 type: Type.OBJECT,
                 properties: {
-                  englishMeaning: { type: Type.STRING },
-                  glossSentence: { type: Type.STRING },
-                  facialGrammarSummary: { type: Type.STRING },
-                  suggestedReplies: { type: Type.ARRAY, items: { type: Type.STRING } },
-                  steps: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        gloss: { type: Type.STRING },
-                        spokenWord: { type: Type.STRING },
-                        pose: { type: Type.STRING, enum: [...ALLOWED_SIGN_POSES] },
-                        handMotion: { type: Type.STRING },
-                        facialCue: { type: Type.STRING },
-                        fingerspellLetters: { type: Type.ARRAY, items: { type: Type.STRING } },
-                      },
-                      required: ['gloss', 'spokenWord', 'pose', 'handMotion', 'facialCue'],
-                    },
-                  },
+                  gloss: { type: Type.STRING },
+                  spokenWord: { type: Type.STRING },
+                  pose: { type: Type.STRING, enum: [...ALLOWED_SIGN_POSES] },
+                  handMotion: { type: Type.STRING },
+                  facialCue: { type: Type.STRING },
+                  fingerspellLetters: { type: Type.ARRAY, items: { type: Type.STRING } },
                 },
-                required: ['englishMeaning', 'glossSentence', 'facialGrammarSummary', 'suggestedReplies', 'steps'],
+                required: ['gloss', 'spokenWord', 'pose', 'handMotion', 'facialCue'],
               },
             },
-          })
-        );
-        return JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+          },
+          required: ['englishMeaning', 'glossSentence', 'facialGrammarSummary', 'suggestedReplies', 'steps'],
+        });
       }
 
       if (prov === 'grok') {

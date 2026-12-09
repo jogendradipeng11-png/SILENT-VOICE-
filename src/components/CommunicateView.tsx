@@ -197,17 +197,30 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
         }
 
         const data = (await res.json()) as {
-          transcript: string;
+          transcript?: string;
           englishMeaning?: string;
-          visemeSequence: string;
+          writtenAnswer?: string;
+          suggestedReplies?: string[];
+          visemeSequence?: string;
           faceExpression?: string;
           signLanguage?: string;
-          gesture: string;
+          gesture?: string;
           fastExplanation?: string;
-          confidence: number;
-          alternatives: string[];
+          confidence?: number;
+          alternatives?: string[];
           providerUsed?: 'gemini' | 'grok' | 'local';
         };
+
+        const cleanTranscript = (data.transcript || data.englishMeaning || '').trim();
+        if (!cleanTranscript) {
+          const fallbackRes = classifyOfflineSequence(
+            payload.sequence,
+            learnedProfiles,
+            settings.languageCode
+          );
+          applyRecognitionResult(fallbackRes);
+          return;
+        }
 
         const engineUsed: RecognitionResult['engineUsed'] =
           data.providerUsed === 'grok'
@@ -217,14 +230,20 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
             : 'online-gemini';
 
         applyRecognitionResult({
-          transcript: data.transcript,
+          transcript: cleanTranscript,
           englishMeaning: data.englishMeaning,
-          visemeSequence: data.visemeSequence,
+          writtenAnswer:
+            (data.writtenAnswer || data.fastExplanation || '').trim() ||
+            `Understood: ${cleanTranscript}`,
+          suggestedReplies: Array.isArray(data.suggestedReplies)
+            ? data.suggestedReplies.filter((r) => typeof r === 'string' && r.trim().length > 0)
+            : [],
+          visemeSequence: data.visemeSequence || payload.summary.visemeSignature,
           faceExpression: data.faceExpression || payload.summary.faceExpression,
           signLanguage: data.signLanguage || payload.summary.signLanguageCue,
-          gesture: data.gesture,
+          gesture: data.gesture || payload.summary.detectedGesture,
           fastExplanation: data.fastExplanation,
-          confidence: data.confidence,
+          confidence: typeof data.confidence === 'number' ? data.confidence : 78,
           alternatives: Array.isArray(data.alternatives) ? data.alternatives : [],
           engineUsed,
           capturedSequence: payload.sequence,
@@ -241,7 +260,7 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Online AI request failed.';
-      setErrorNotice(`${msg} Switched to Offline Local Engine for uninterrupted speech.`);
+      setErrorNotice(`${msg} Switched to Offline Local Engine for uninterrupted written & voice output.`);
       const fallbackRes = classifyOfflineSequence(
         payload.sequence,
         learnedProfiles,
@@ -642,7 +661,7 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
               onUpdateSettings({ mirrorFrontCamera: !settings.mirrorFrontCamera })
             }
             captureFramesForOnline={canUseOnlineAi}
-            captureDurationMs={1800}
+            captureDurationMs={2000}
             isProcessing={isProcessing}
             onCaptureComplete={(p) => void handleCaptureComplete(p)}
             onQuickGestureTrigger={(key) => handleQuickPhrase(key, 'gesture')}
@@ -687,17 +706,82 @@ export const CommunicateView: React.FC<CommunicateViewProps> = ({
                 rows={3}
                 placeholder={`Move lips, express with your face, or sign in front of either camera (${currentLang.name})...`}
                 aria-label="Recognized speech and text output"
-                className={`w-full rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 p-4 text-slate-900 dark:text-white placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-teal-600 resize-none leading-snug font-display font-semibold ${
-                  settings.largeTextMode ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl'
-                }`}
+                className={`w-full rounded-xl bg-slate-50 dark:bg-slate-950/70 border p-4 text-slate-900 dark:text-white placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-teal-600 resize-none leading-snug font-display font-semibold transition-colors ${
+                  isProcessing
+                    ? 'border-teal-500 bg-teal-50/40 dark:bg-teal-950/30'
+                    : 'border-slate-200 dark:border-slate-800'
+                } ${settings.largeTextMode ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl'}`}
               />
-              {isTranslating && (
-                <div className="absolute right-3 bottom-3 inline-flex items-center gap-1.5 text-xs text-teal-700 dark:text-teal-300 font-medium">
+              {(isTranslating || isProcessing) && (
+                <div className="absolute right-3 bottom-3 inline-flex items-center gap-1.5 text-xs text-teal-700 dark:text-teal-300 font-semibold">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Translating...</span>
+                  <span>{isProcessing ? 'Reading lips & writing reply...' : 'Translating...'}</span>
                 </div>
               )}
             </div>
+
+            {/* Instant Written AI Reply / Answer Card */}
+            {lastResult?.writtenAnswer && (
+              <div
+                aria-live="polite"
+                className="rounded-xl bg-teal-50/70 dark:bg-teal-950/40 border border-teal-200/90 dark:border-teal-900/70 p-3.5 space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-teal-800 dark:text-teal-300">
+                      Written Reply / Answer ({currentLang.nativeName})
+                    </p>
+                    <p
+                      dir={currentLang.dir ?? 'ltr'}
+                      className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white leading-snug"
+                    >
+                      {lastResult.writtenAnswer}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleSpeak(lastResult.writtenAnswer, settings.languageCode)}
+                      className="min-h-[36px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800 hover:border-teal-600 text-xs font-semibold text-teal-800 dark:text-teal-200 inline-flex items-center gap-1 whitespace-nowrap"
+                      title="Speak written answer aloud"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      <span>Speak</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!lastResult.writtenAnswer) return;
+                        setActiveText(lastResult.writtenAnswer);
+                        notify('Written reply loaded into message box');
+                      }}
+                      className="min-h-[36px] px-2.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold whitespace-nowrap"
+                    >
+                      Use Reply
+                    </button>
+                  </div>
+                </div>
+
+                {lastResult.suggestedReplies && lastResult.suggestedReplies.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-2 border-t border-teal-200/60 dark:border-teal-900/60">
+                    {lastResult.suggestedReplies.map((reply) => (
+                      <button
+                        key={reply}
+                        type="button"
+                        onClick={() => {
+                          setActiveText(reply);
+                          onAddConversationTurn('me', reply, settings.languageCode);
+                          if (settings.autoSpeak) handleSpeak(reply, settings.languageCode);
+                        }}
+                        className="min-h-[36px] px-3 py-1 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-teal-200 dark:border-teal-800 hover:border-teal-600 text-xs font-semibold text-slate-800 dark:text-slate-100 transition-colors"
+                      >
+                        {reply}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Clean unboxed recognition metadata (Face · Lips · Sign Language) */}
             {lastResult && (

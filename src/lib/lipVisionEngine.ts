@@ -14,17 +14,21 @@ export class OfflineLipVisionEngine {
   private prevGray: Float32Array | null = null;
   private prevCentroidX = 0.5;
   private prevCentroidY = 0.55;
+  private prevAperture = 0.2;
+  private ambientNoise = 0.025;
 
   reset(): void {
     this.prevGray = null;
     this.prevCentroidX = 0.5;
     this.prevCentroidY = 0.55;
+    this.prevAperture = 0.2;
+    this.ambientNoise = 0.025;
   }
 
   /**
    * Analyze a full video frame drawn onto an offscreen canvas (120x90).
-   * Measures complete face expression (upper face / brows), lips (aperture, width, smile),
-   * head nod/shake, and two-hand sign language motion energy simultaneously.
+   * Measures complete face expression (upper face / brows), lips (aperture, width, smile,
+   * focused lip-pixel motion energy + aperture velocity), head nod/shake, and two-hand sign language energy.
    */
   analyzeFrame(imageData: ImageData): LipFrameFeatures {
     const { data, width, height } = imageData;
@@ -36,8 +40,14 @@ export class OfflineLipVisionEngine {
     const faceX1 = Math.floor(width * 0.78);
     const upperFaceY0 = Math.floor(height * 0.12);
     const upperFaceY1 = Math.floor(height * 0.44);
-    const mouthY0 = Math.floor(height * 0.40);
-    const mouthY1 = Math.floor(height * 0.82);
+    const mouthY0 = Math.floor(height * 0.42);
+    const mouthY1 = Math.floor(height * 0.80);
+
+    // Inner focused mouth core (prevents static cheeks/background from diluting subtle lip movement)
+    const coreMouthX0 = Math.floor(width * 0.34);
+    const coreMouthX1 = Math.floor(width * 0.66);
+    const coreMouthY0 = Math.floor(height * 0.50);
+    const coreMouthY1 = Math.floor(height * 0.74);
 
     let lipPixelCount = 0;
     let sumLipX = 0;
@@ -51,6 +61,8 @@ export class OfflineLipVisionEngine {
     let mouthPixelCount = 0;
 
     let mouthDiffAccum = 0;
+    let coreActivePixels = 0;
+    let corePixelCount = 0;
     let upperFaceDiffAccum = 0;
     let upperFaceCount = 0;
     let signZoneDiffAccum = 0;
@@ -71,10 +83,19 @@ export class OfflineLipVisionEngine {
         const inFaceX = x >= faceX0 && x < faceX1;
         const inUpperFace = inFaceX && y >= upperFaceY0 && y < upperFaceY1;
         const inMouthZone = inFaceX && y >= mouthY0 && y < mouthY1;
+        const inCoreMouth =
+          x >= coreMouthX0 && x < coreMouthX1 && y >= coreMouthY0 && y < coreMouthY1;
 
         if (inUpperFace) {
           upperFaceCount++;
           upperFaceDiffAccum += diff;
+        }
+
+        if (inCoreMouth) {
+          corePixelCount++;
+          if (diff > 0.045) {
+            coreActivePixels++;
+          }
         }
 
         if (inMouthZone) {
@@ -86,7 +107,7 @@ export class OfflineLipVisionEngine {
           const gNorm = g / sumRgb;
           const redDom = r - Math.max(g, b);
 
-          if (r > 65 && rNorm > 0.39 && redDom > 14 && gNorm < 0.34) {
+          if (r > 55 && rNorm > 0.37 && redDom > 10 && gNorm < 0.35) {
             lipPixelCount++;
             sumLipX += x;
             sumLipY += y;
@@ -97,7 +118,7 @@ export class OfflineLipVisionEngine {
             if (y > maxLipY) maxLipY = y;
           }
 
-          if (lum < 68) {
+          if (lum < 72) {
             darkCavityCount++;
           }
         }
@@ -110,8 +131,8 @@ export class OfflineLipVisionEngine {
       }
     }
 
-    const centroidX = lipPixelCount > 8 ? sumLipX / lipPixelCount / width : this.prevCentroidX;
-    const centroidY = lipPixelCount > 8 ? sumLipY / lipPixelCount / height : this.prevCentroidY;
+    const centroidX = lipPixelCount > 6 ? sumLipX / lipPixelCount / width : this.prevCentroidX;
+    const centroidY = lipPixelCount > 6 ? sumLipY / lipPixelCount / height : this.prevCentroidY;
 
     const horizontalMotion = Math.max(-1, Math.min(1, (centroidX - this.prevCentroidX) * 18));
     const verticalMotion = Math.max(-1, Math.min(1, (centroidY - this.prevCentroidY) * 18));
@@ -120,19 +141,36 @@ export class OfflineLipVisionEngine {
     this.prevCentroidY = centroidY;
     this.prevGray = gray;
 
-    const boxW = lipPixelCount > 8 ? Math.max(12, maxLipX - minLipX) : (faceX1 - faceX0) * 0.5;
-    const boxH = lipPixelCount > 8 ? Math.max(8, maxLipY - minLipY) : (mouthY1 - mouthY0) * 0.32;
-    const boxX = lipPixelCount > 8 ? minLipX : faceX0 + (faceX1 - faceX0) * 0.25;
-    const boxY = lipPixelCount > 8 ? minLipY : mouthY0 + (mouthY1 - mouthY0) * 0.34;
+    const boxW = lipPixelCount > 6 ? Math.max(10, maxLipX - minLipX) : (faceX1 - faceX0) * 0.5;
+    const boxH = lipPixelCount > 6 ? Math.max(7, maxLipY - minLipY) : (mouthY1 - mouthY0) * 0.32;
+    const boxX = lipPixelCount > 6 ? minLipX : faceX0 + (faceX1 - faceX0) * 0.25;
+    const boxY = lipPixelCount > 6 ? minLipY : mouthY0 + (mouthY1 - mouthY0) * 0.34;
 
     const cavityRatio = Math.min(1, (darkCavityCount / Math.max(1, mouthPixelCount)) * 3.8);
     const boxAspect = Math.min(1, boxH / Math.max(1, boxW));
     const mouthAperture = Math.max(0, Math.min(1, cavityRatio * 0.55 + boxAspect * 0.45));
+    const apertureDelta = Math.abs(mouthAperture - this.prevAperture);
+    this.prevAperture = mouthAperture;
+
     const lipWidthNorm = Math.max(0, Math.min(1, boxW / (faceX1 - faceX0)));
     const lipRednessRatio = lipPixelCount > 0 ? Math.min(1, rednessAccum / lipPixelCount) : 0.33;
-    const frameDiffEnergy = Math.min(1, (mouthDiffAccum / Math.max(1, mouthPixelCount)) * 9.5);
-    const upperFaceMotion = Math.min(1, (upperFaceDiffAccum / Math.max(1, upperFaceCount)) * 9.0);
-    const peripheralMotion = Math.min(1, (signZoneDiffAccum / Math.max(1, signZoneCount)) * 9.0);
+
+    // Combine full mouth diff + focused lip-core pixel activity + mouth opening velocity
+    const rawMouthMean = mouthDiffAccum / Math.max(1, mouthPixelCount);
+    const coreActiveRatio = coreActivePixels / Math.max(1, corePixelCount);
+
+    // Slowly adapt background sensor noise floor when scene is quiet
+    if (rawMouthMean < this.ambientNoise * 1.6) {
+      this.ambientNoise = this.ambientNoise * 0.92 + rawMouthMean * 0.08;
+    }
+    const netMouthDiff = Math.max(0, rawMouthMean - this.ambientNoise * 0.85);
+
+    const frameDiffEnergy = Math.min(
+      1,
+      netMouthDiff * 14.5 + coreActiveRatio * 0.65 + apertureDelta * 1.4
+    );
+    const upperFaceMotion = Math.min(1, (upperFaceDiffAccum / Math.max(1, upperFaceCount)) * 10.5);
+    const peripheralMotion = Math.min(1, (signZoneDiffAccum / Math.max(1, signZoneCount)) * 9.5);
     const smileRatio = Math.max(0, Math.min(1, lipWidthNorm * (1 - boxAspect * 0.55)));
 
     return {
@@ -267,7 +305,7 @@ export function summarizeKinematics(sequence: number[][]): KinematicsSummary {
     sumUpper += upper;
     sumSmile += smile;
 
-    if (energy > 0.15 && prevEnergy <= 0.15) {
+    if (energy > 0.12 && prevEnergy <= 0.12) {
       bursts++;
     }
     prevEnergy = energy;
@@ -341,6 +379,28 @@ export function summarizeKinematics(sequence: number[][]): KinematicsSummary {
   };
 }
 
+function buildOfflineWrittenAnswer(key: CorePhraseKey, languageCode: string): {
+  writtenAnswer: string;
+  suggestedReplies: string[];
+} {
+  const map: Partial<Record<CorePhraseKey, { answerKey: CorePhraseKey; replyKeys: CorePhraseKey[] }>> = {
+    hello: { answerKey: 'hello', replyKeys: ['hello', 'thank_you', 'help'] },
+    water: { answerKey: 'yes', replyKeys: ['yes', 'wait', 'thank_you'] },
+    help: { answerKey: 'understand', replyKeys: ['understand', 'yes', 'call_family'] },
+    pain: { answerKey: 'understand', replyKeys: ['help', 'call_family', 'wait'] },
+    yes: { answerKey: 'understand', replyKeys: ['understand', 'thank_you', 'wait'] },
+    no: { answerKey: 'understand', replyKeys: ['understand', 'speak_slowly', 'wait'] },
+    thank_you: { answerKey: 'hello', replyKeys: ['yes', 'hello', 'understand'] },
+    wait: { answerKey: 'yes', replyKeys: ['yes', 'understand', 'thank_you'] },
+    speak_slowly: { answerKey: 'yes', replyKeys: ['yes', 'understand', 'wait'] },
+  };
+  const chosen = map[key] ?? { answerKey: 'understand', replyKeys: ['yes', 'understand', 'thank_you'] };
+  return {
+    writtenAnswer: getLocalizedCorePhrase(chosen.answerKey, languageCode),
+    suggestedReplies: chosen.replyKeys.map((k) => getLocalizedCorePhrase(k, languageCode)),
+  };
+}
+
 export function classifyOfflineSequence(
   rawSequence: number[][],
   learnedProfiles: LearnedProfile[],
@@ -387,8 +447,12 @@ export function classifyOfflineSequence(
       }
     }
 
+    const replyPack = buildOfflineWrittenAnswer('understand', languageCode);
+
     return {
       transcript: bestProfile.phrase,
+      writtenAnswer: replyPack.writtenAnswer,
+      suggestedReplies: replyPack.suggestedReplies,
       visemeSequence: `${summary.visemeSignature} (matched personal model)`,
       faceExpression: summary.faceExpression,
       signLanguage: summary.signLanguageCue,
@@ -428,18 +492,21 @@ export function classifyOfflineSequence(
     chosenKey = 'thank_you';
     altKeys = ['hello', 'water', 'understand'];
   } else {
-    chosenKey = 'wait';
-    altKeys = ['yes', 'no', 'hello'];
+    chosenKey = 'hello';
+    altKeys = ['yes', 'water', 'help'];
   }
 
   const coreMeta = CORE_PHRASES.find((c) => c.key === chosenKey);
   const transcript = getLocalizedCorePhrase(chosenKey, languageCode);
   const alternatives = altKeys.map((k) => getLocalizedCorePhrase(k, languageCode));
-  const confidence = summary.motionDirection !== 'steady' ? 84 : summary.syllableBursts > 0 ? 74 : 60;
+  const confidence = summary.motionDirection !== 'steady' ? 84 : summary.syllableBursts > 0 ? 76 : 64;
+  const replyPack = buildOfflineWrittenAnswer(chosenKey, languageCode);
 
   return {
     transcript,
     englishMeaning: coreMeta?.english,
+    writtenAnswer: replyPack.writtenAnswer,
+    suggestedReplies: replyPack.suggestedReplies,
     visemeSequence: summary.visemeSignature,
     faceExpression: summary.faceExpression,
     signLanguage: coreMeta?.signCue ?? summary.signLanguageCue,
