@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: silentvoice
+    runtime: node
+    plan: free
+    rootDir: .
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm run start:render
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: NODE_ENV
+        value: production
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROK_API_KEY
+        sync: false
+      - key: GROK_VISION_MODEL
+        value: grok-2-vision-1212
+      - key: GROK_TEXT_MODEL
+        value: grok-3-mini
+      - key: LOCAL_MODEL_URL
+        sync: false
+      - key: LOCAL_MODEL_NAME
+        value: llama3.2-vision
+      - key: LOCAL_MODEL_API_KEY
+        sync: false

@@ -1,0 +1,6 @@
+{
+  "name": "SilentVoice",
+  "description": "Privacy-first offline and online lip-reading, gesture-to-speech, and voice-to-text assistive communication app with AES-256 encryption, multilingual translation, adaptive personal learning, and WhatsApp messaging.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
