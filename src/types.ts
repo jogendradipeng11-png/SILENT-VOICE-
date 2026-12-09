@@ -111,6 +111,8 @@ export interface SignStep {
 export interface SignTranslationResult {
   originalSentence: string;
   englishMeaning: string;
+  userLanguageTranslation?: string;
+  detectedLanguage?: string;
   sourceLanguageName: string;
   signSystem: SignSystem;
   glossSentence: string;

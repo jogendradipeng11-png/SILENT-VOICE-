@@ -15,9 +15,11 @@ import {
   Minimize2,
   Pause,
   Play,
+  Radio,
   RotateCcw,
   Send,
   Share2,
+  Square,
   User,
   Volume2,
 } from 'lucide-react';
@@ -34,7 +36,13 @@ interface SignLanguagePlayerProps {
   /** Live voice capture from the other person */
   isListening?: boolean;
   onToggleListening?: () => void;
+  /** Universal 208-language AI Voice Recorder (works for regional & tribal languages unsupported by browser Web Speech) */
+  isRecording208Voice?: boolean;
+  isTranscribing208Voice?: boolean;
+  onToggleRecord208Voice?: () => void;
   speakerLanguageName?: string;
+  partnerLanguageName?: string;
+  partnerLanguageCode?: string;
   /** Optional quick-convert callback so users can type or paste WhatsApp text right on this stage */
   onTranslateSentence?: (sentence: string) => void;
   onPasteWhatsAppText?: () => void;
@@ -46,6 +54,9 @@ interface SignLanguagePlayerProps {
   contacts?: WhatsAppContact[];
   replyDraft?: string;
   onChangeReplyDraft?: (value: string) => void;
+  translatedReplyPreview?: string;
+  isTranslatingReply?: boolean;
+  onSpeakReplyToPartner?: (replyText: string) => void;
   selectedContactId?: string;
   onChangeSelectedContactId?: (id: string) => void;
   onAnswerSent?: (replyText: string) => void;
@@ -66,7 +77,12 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
   onChangeSignSystem,
   isListening = false,
   onToggleListening,
+  isRecording208Voice = false,
+  isTranscribing208Voice = false,
+  onToggleRecord208Voice,
   speakerLanguageName = 'Any Language',
+  partnerLanguageName = 'Other Person',
+  partnerLanguageCode = 'en-IN',
   onTranslateSentence,
   onPasteWhatsAppText,
   myLanguageCode = 'en-IN',
@@ -76,6 +92,9 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
   contacts = [],
   replyDraft: controlledReplyDraft,
   onChangeReplyDraft,
+  translatedReplyPreview = '',
+  isTranslatingReply = false,
+  onSpeakReplyToPartner,
   selectedContactId: controlledContactId,
   onChangeSelectedContactId,
   onAnswerSent,
@@ -305,8 +324,20 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
     [replyDraft, selectedContact]
   );
 
+  const whatsappTranslatedHref = useMemo(
+    () => buildWhatsAppUrl(translatedReplyPreview.trim(), selectedContact?.phone),
+    [translatedReplyPreview, selectedContact]
+  );
+
+  const isDifferentPartnerLanguage =
+    partnerLanguageCode.split('-')[0] !== myLanguageCode.split('-')[0];
+
   const handleSelectSuggestedReply = (reply: string) => {
     setReplyDraft(reply);
+    if (onSpeakReplyToPartner && isDifferentPartnerLanguage) {
+      onSpeakReplyToPartner(reply);
+      return;
+    }
     speakText({
       text: reply,
       languageCode: myLanguageCode,
@@ -318,6 +349,10 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
   const handleSpeakAnswer = () => {
     const clean = replyDraft.trim();
     if (!clean) return;
+    if (onSpeakReplyToPartner) {
+      onSpeakReplyToPartner(clean);
+      return;
+    }
     onAnswerSent?.(clean);
     speakText({
       text: clean,
@@ -655,13 +690,13 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
                 </p>
               </div>
 
-              {/* 1) Voice Input from Other Person */}
+              {/* 1) Voice Input from Other Person (Live Mic + Universal 208-Language AI Voice Recorder) */}
               <div className="flex flex-wrap items-center gap-2.5">
                 {onToggleListening && (
                   <button
                     type="button"
                     onClick={onToggleListening}
-                    className={`min-h-[48px] px-5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+                    className={`min-h-[48px] px-4 rounded-xl text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
                       isListening
                         ? 'bg-rose-600 hover:bg-rose-700 text-white'
                         : 'bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white'
@@ -675,7 +710,37 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
                     ) : (
                       <>
                         <Mic className="w-4 h-4 shrink-0" />
-                        <span>Listen to Person’s Voice</span>
+                        <span>Live Mic ({speakerLanguageName})</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {onToggleRecord208Voice && (
+                  <button
+                    type="button"
+                    onClick={onToggleRecord208Voice}
+                    disabled={isTranscribing208Voice}
+                    className={`min-h-[48px] px-4 rounded-xl text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 ${
+                      isRecording208Voice
+                        ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                        : 'bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white'
+                    }`}
+                  >
+                    {isTranscribing208Voice ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        <span>Translating 208-Lang Voice...</span>
+                      </>
+                    ) : isRecording208Voice ? (
+                      <>
+                        <Square className="w-4 h-4 fill-current shrink-0" />
+                        <span>Stop &amp; Sign Now</span>
+                      </>
+                    ) : (
+                      <>
+                        <Radio className="w-4 h-4 shrink-0" />
+                        <span>Speak Any of 208 Languages</span>
                       </>
                     )}
                   </button>
@@ -817,16 +882,31 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
               {/* Complete Sentence & Clickable Sign Sequence Steps */}
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Other Person Said / Wrote:{' '}
+                  Other Person Said / Wrote
+                  {translation.detectedLanguage ? ` (${translation.detectedLanguage})` : ''}:{' '}
                   <span className="font-semibold text-slate-900 dark:text-slate-100">
                     {translation.originalSentence}
                   </span>
-                  {translation.englishMeaning &&
-                    translation.englishMeaning.toLowerCase() !==
-                      translation.originalSentence.toLowerCase() && (
-                      <span> ({translation.englishMeaning})</span>
-                    )}
                 </p>
+
+                {translation.userLanguageTranslation &&
+                  translation.userLanguageTranslation.toLowerCase() !==
+                    translation.originalSentence.toLowerCase() && (
+                    <p className="text-xs text-teal-800 dark:text-teal-300 font-medium">
+                      In Your Language ({myLanguageName}):{' '}
+                      <span className="font-semibold">{translation.userLanguageTranslation}</span>
+                    </p>
+                  )}
+
+                {translation.englishMeaning &&
+                  translation.englishMeaning.toLowerCase() !==
+                    translation.originalSentence.toLowerCase() &&
+                  translation.englishMeaning.toLowerCase() !==
+                    (translation.userLanguageTranslation || '').toLowerCase() && (
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      English Meaning: {translation.englishMeaning}
+                    </p>
+                  )}
 
                 <div className="flex flex-wrap gap-1.5" role="list" aria-label="Sign sequence steps">
                   {translation.steps.map((step, idx) => (
@@ -851,7 +931,7 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
               </div>
 
               {/* Quick Input for Next Voice or Written Message */}
-              {(onToggleListening || onTranslateSentence) && (
+              {(onToggleListening || onToggleRecord208Voice || onTranslateSentence) && (
                 <form
                   onSubmit={handleQuickTranslateSubmit}
                   className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2"
@@ -867,7 +947,35 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
                       }`}
                     >
                       {isListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                      <span>{isListening ? 'Stop Mic' : 'Listen Voice'}</span>
+                      <span>{isListening ? 'Stop Mic' : 'Live Mic'}</span>
+                    </button>
+                  )}
+
+                  {onToggleRecord208Voice && (
+                    <button
+                      type="button"
+                      onClick={onToggleRecord208Voice}
+                      disabled={isTranscribing208Voice}
+                      className={`min-h-[42px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-60 ${
+                        isRecording208Voice
+                          ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                          : 'bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white'
+                      }`}
+                    >
+                      {isTranscribing208Voice ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : isRecording208Voice ? (
+                        <Square className="w-3.5 h-3.5 fill-current" />
+                      ) : (
+                        <Radio className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {isTranscribing208Voice
+                          ? 'Translating...'
+                          : isRecording208Voice
+                          ? 'Stop & Sign'
+                          : '208-Lang Mic'}
+                      </span>
                     </button>
                   )}
 
@@ -877,7 +985,7 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
                         type="text"
                         value={quickInput}
                         onChange={(e) => setQuickInput(e.target.value)}
-                        placeholder="Write next message for 3D Man..."
+                        placeholder="Write next message in any of 208 languages..."
                         aria-label="Write next message for 3D AI Sign Man"
                         className="flex-1 min-w-[160px] min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-teal-600"
                       />
@@ -973,11 +1081,21 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
             <button
               type="button"
               onClick={handleSpeakAnswer}
-              disabled={!replyDraft.trim()}
+              disabled={!replyDraft.trim() || isTranslatingReply}
               className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-teal-600 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 disabled:opacity-40 whitespace-nowrap shrink-0"
             >
-              <Volume2 className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
-              <span>Speak</span>
+              {isTranslatingReply ? (
+                <Loader2 className="w-4 h-4 animate-spin text-teal-700 dark:text-teal-400 shrink-0" />
+              ) : (
+                <Volume2 className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+              )}
+              <span>
+                {isTranslatingReply
+                  ? `Translating to ${partnerLanguageName}...`
+                  : isDifferentPartnerLanguage && onSpeakReplyToPartner
+                  ? `Speak in ${partnerLanguageName}`
+                  : 'Speak'}
+              </span>
             </button>
 
             {onConvertReplyToSign && (
@@ -1021,6 +1139,27 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
               </span>
             </a>
           </div>
+
+          {/* Translated Reply Preview for Two-Person Cross-Language Conversations */}
+          {translatedReplyPreview && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-teal-50/70 dark:bg-teal-950/35 border border-teal-200 dark:border-teal-900/60 px-3.5 py-2.5">
+              <p className="text-xs sm:text-sm text-teal-950 dark:text-teal-100">
+                <span className="font-semibold text-teal-800 dark:text-teal-300">
+                  Translated for Other Person ({partnerLanguageName}):
+                </span>{' '}
+                {translatedReplyPreview}
+              </p>
+              <a
+                href={whatsappTranslatedHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[36px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>Send in {partnerLanguageName}</span>
+              </a>
+            </div>
+          )}
         </div>
       )}
     </div>

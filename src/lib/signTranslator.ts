@@ -1,5 +1,9 @@
 import type { SignPoseKey, SignStep, SignSystem, SignTranslationResult } from '../types';
-import { getLocalizedCorePhrase, type CorePhraseKey } from './languages';
+import {
+  getLocalizedCorePhrase,
+  matchOfflineCorePhraseAcrossLanguages,
+  type CorePhraseKey,
+} from './languages';
 
 interface SignLexiconEntry {
   gloss: string;
@@ -32,8 +36,8 @@ const SIGN_LEXICON: SignLexiconEntry[] = [
     locationLabel: 'Forehead / Temple',
     palmOrientation: 'Palm outward',
     keywords: [
-      'hello', 'hi', 'hey', 'namaste', 'namaskar', 'vanakkam', 'adaab', 'salam', 'pranam', 'hola', 'bonjour', 'konnichiwa',
-      'नमस्ते', 'नमस्कार', 'प्रणाम', 'वन्दन', 'হ্যালো', 'নমস্কার', 'வணக்கம்', 'నమస్కారం', 'ನಮಸ್ಕಾರ', 'നമസ്കാരം', 'નમસ્તે', 'ਸਤ ਸ੍ਰੀ ਅਕਾਲ', 'السلام', 'ନମସ୍କାର',
+      'hello', 'hi', 'hey', 'namaste', 'namaskar', 'vanakkam', 'adaab', 'salam', 'pranam', 'hola', 'bonjour', 'konnichiwa', 'hallo', 'ciao', 'merhaba', 'habari', 'halo', 'ola', 'olá', 'johar', 'khurumjari', 'juley', 'khammaghani',
+      'नमस्ते', 'नमस्कार', 'प्रणाम', 'वन्दन', 'जोहार', 'खम्मा', 'হ্যালো', 'নমস্কার', 'নমস্কাৰ', 'வணக்கம்', 'నమస్కారం', 'ನಮಸ್ಕಾರ', 'നമസ്കാരം', 'નમસ્તે', 'ਸਤ ਸ੍ਰੀ ਅਕਾਲ', 'السلام', 'مرحباً', '你好', 'こんにちは', '안녕하세요', 'здравствуйте', 'ନମସ୍କାର', 'ᱡᱚᱦᱟᱨ',
     ],
   },
   {
@@ -46,8 +50,8 @@ const SIGN_LEXICON: SignLexiconEntry[] = [
     locationLabel: 'Center Chest',
     palmOrientation: 'Palm inward',
     keywords: [
-      'i', 'me', 'my', 'myself', 'main', 'mera', 'hum', 'humra',
-      'मैं', 'मुझे', 'मेरा', 'हम', 'हमरा', 'আমি', 'எனக்கு', 'நான்', 'నేను', 'ನಾನು', 'ഞാൻ', 'હું', 'ਮੈਂ', 'میں',
+      'i', 'me', 'my', 'myself', 'main', 'mera', 'hum', 'humra', 'mhanje', 'mi', 'mu', 'yo', 'je', 'ich', 'eu', 'saya', 'mimi',
+      'मैं', 'मुझे', 'मेरा', 'हम', 'हमरा', 'मी', 'म', 'मइ', 'আমি', 'মই', 'எனக்கு', 'நான்', 'నేను', 'ನಾನು', 'ഞാൻ', 'હું', 'ਮੈਂ', 'میں', 'ମୁଁ', '我', '私', '나', 'أنا', 'я',
     ],
   },
   {
@@ -60,8 +64,8 @@ const SIGN_LEXICON: SignLexiconEntry[] = [
     locationLabel: 'Neutral Space (Forward)',
     palmOrientation: 'Palm sideways / inward',
     keywords: [
-      'you', 'your', 'yours', 'tum', 'aap', 'tumi', 'neenga', 'meeru',
-      'आप', 'तुम', 'तुम्हारा', 'आपका', 'তুমি', 'আপনি', 'நீங்கள்', 'మీరు', 'ನೀವು', 'നിങ്ങൾ', 'તમે', 'ਤੁਸੀਂ', 'آپ',
+      'you', 'your', 'yours', 'tum', 'aap', 'tumi', 'neenga', 'meeru', 'apuni', 'tu', 'tú', 'vous', 'du', 'você', 'anda', 'wewe',
+      'आप', 'तुम', 'तुम्हारा', 'आपका', 'तुम्ही', 'तपाईं', 'तुहार', 'রাউর', 'তুমি', 'আপনি', 'আপুনি', 'நீங்கள்', 'మీరు', 'ನೀವು', 'നിങ്ങൾ', 'તમે', 'ਤੁਸੀਂ', 'آپ', 'ଆପଣ', 'ତୁମେ', '你', 'あなた', '당신', 'أنت', 'вы',
     ],
   },
   {
@@ -75,8 +79,8 @@ const SIGN_LEXICON: SignLexiconEntry[] = [
     palmOrientation: 'Palm outward',
     isWhWord: true,
     keywords: [
-      'where', 'kahan', 'kaha', 'kidhar',
-      'कहाँ', 'कहां', 'किधर', 'কোথায়', 'எங்கே', 'ఎక్కడ', 'ಎಲ್ಲಿ', 'എവിടെ', 'ક્યાં', 'ਕਿੱਥੇ', 'کہاں',
+      'where', 'kahan', 'kaha', 'kidhar', 'kuthe', 'keunthi', 'kot', 'donde', 'dónde', 'où', 'wo', 'onde', 'nerede', 'dimana', 'wapi',
+      'कहाँ', 'कहां', 'किधर', 'कुठे', 'कहाँवा', 'कतय', 'कते', 'কোথায়', 'কত', 'எங்கே', 'ఎక్కడ', 'ಎಲ್ಲಿ', 'എവിടെ', 'ક્યાં', 'ਕਿੱਥੇ', 'کہاں', 'କେଉଁଠି', '哪里', 'どこ', '어디', 'أين', 'где',
     ],
   },
   {
@@ -90,8 +94,8 @@ const SIGN_LEXICON: SignLexiconEntry[] = [
     palmOrientation: 'Palms upward',
     isWhWord: true,
     keywords: [
-      'what', 'kya', 'ki',
-      'क्या', 'কি', 'என்ன', 'ఏమిటి', 'ಏನು', 'എന്ത്', 'શું', 'ਕੀ', 'کیا',
+      'what', 'kya', 'ka', 'kay', 'kana', 'ki', 'que', 'qué', 'quoi', 'was', 'apa', 'ne', 'nini',
+      'क्या', 'का', 'काय', 'के', 'की', 'কি', 'என்ன', 'ఏమిటి', 'ಏನು', 'എന്ത്', 'શું', 'ਕੀ', 'کیا', 'କଣ', '什么', '何', '무엇', 'ماذا', 'что',
     ],
   },
   {
@@ -105,8 +109,8 @@ const SIGN_LEXICON: SignLexiconEntry[] = [
     palmOrientation: 'Palm sideways',
     isWhWord: true,
     keywords: [
-      'who', 'whom', 'whose', 'kaun', 'kon',
-      'कौन', 'के', 'কে', 'யார்', 'ఎవరు', 'ಯಾರು', 'ആര്', 'કોણ', 'ਕੌਣ', 'کون',
+      'who', 'whom', 'whose', 'kaun', 'kon', 'kie', 'quien', 'quién', 'qui', 'wer', 'quem', 'siapa', 'kim', 'nani',
+      'कौन', 'कोण', 'को', 'के', 'কে', 'কোন', 'யார்', 'ఎవరు', 'ಯಾರು', 'ആര്', 'કોણ', 'ਕੌਣ', 'کون', 'କିଏ', '谁', '誰', '누구', 'من', 'кто',
     ],
   },
   {
@@ -120,8 +124,8 @@ const SIGN_LEXICON: SignLexiconEntry[] = [
     palmOrientation: 'Palms inward / sideways',
     isWhWord: true,
     keywords: [
-      'when', 'kab',
-      'कब', 'কখন', 'எப்போது', 'ఎప్పుడు', 'ಯಾವಾಗ', 'എപ്പോൾ', 'ક્યારે', 'ਕਦੋਂ', 'کب',
+      'when', 'kab', 'kevha', 'kebe', 'ketiya', 'cuando', 'cuándo', 'quand', 'wann', 'quando', 'kapan', 'lini',
+      'कब', 'केव्हा', 'कहिले', 'কখন', 'কেতিয়া', 'எப்போது', 'ఎప్పుడు', 'ಯಾವಾಗ', 'എപ്പോൾ', 'ક્યારે', 'ਕਦੋਂ', 'کب', 'କେବେ', '什么时候', 'いつ', '언제', 'متى', 'когда',
     ],
   },
   {
@@ -135,8 +139,8 @@ const SIGN_LEXICON: SignLexiconEntry[] = [
     palmOrientation: 'Palm inward → outward',
     isWhWord: true,
     keywords: [
-      'why', 'kyon', 'kyu', 'kyun',
-      'क्यों', 'क्यु', 'কেন', 'ஏன்', 'ఎందుకు', 'ಯಾಕೆ', 'എന്തുകൊണ്ട്', 'કેમ', 'ਕਿਉਂ', 'کیوں',
+      'why', 'kyon', 'kyu', 'kyun', 'kahe', 'kahinki', 'kiyo', 'porque', 'pourquoi', 'warum', 'mengapa', 'neden', 'kwa nini',
+      'क्यों', 'क्यु', 'काहे', 'किन', 'का', 'কেন', 'কিয়', 'ஏன்', 'ఎందుకు', 'ಯಾಕೆ', 'എന്തുകൊണ്ട്', 'કેમ', 'ਕਿਉਂ', 'کیوں', 'କାହିଁକି', '为什么', 'なぜ', '왜', 'لماذا', 'почему',
     ],
   },
   {
@@ -150,8 +154,8 @@ const SIGN_LEXICON: SignLexiconEntry[] = [
     palmOrientation: 'Knuckles inward → Palms up',
     isWhWord: true,
     keywords: [
-      'how', 'kaise', 'kaisa', 'kaisi',
-      'कैसे', 'कैसा', 'कैसी', 'কেমন', 'எப்படி', 'ఎలా', 'ಹೇಗೆ', 'എങ്ങനെ', 'કેવી', 'ਕਿਵੇਂ', 'کیسے',
+      'how', 'kaise', 'kaisa', 'kaisi', 'kasa', 'kemiti', 'kenekoi', 'como', 'cómo', 'comment', 'wie', 'bagaimana', 'nasıl', 'vipi',
+      'कैसे', 'कैसा', 'कैसी', 'कसं', 'कसे', 'कसरी', 'कइसन', 'কেমন', 'কেনেকৈ', 'எப்படி', 'ఎలా', 'ಹೇಗೆ', 'എങ്ങനെ', 'કેવી', 'ਕਿਵੇਂ', 'کیسے', 'କେମିତି', '怎么', 'どう', '어떻게', 'كيف', 'как',
     ],
   },
   {
@@ -164,8 +168,8 @@ const SIGN_LEXICON: SignLexiconEntry[] = [
     locationLabel: 'Neutral Signing Space',
     palmOrientation: 'Palms sideways/inward',
     keywords: [
-      'name', 'called', 'naam',
-      'नाम', 'নাম', 'பெயர்', 'పేరు', 'ಹೆಸರು', 'പേര്', 'નામ', 'ਨਾਮ', 'نام',
+      'name', 'called', 'naam', 'naav', 'nama', 'nombre', 'nom', 'nome', 'isim', 'jina',
+      'नाम', 'नाव', 'নাম', 'பெயர்', 'పేరు', 'ಹೆಸರು', 'പേര്', 'નામ', 'ਨਾਮ', 'نام', 'ନାମ', 'ନାଁ', '名字', '名前', '이름', 'اسم', 'имя',
     ],
   },
   {
@@ -801,6 +805,77 @@ export function translateSentenceToSignOffline(params: {
       const fs = buildFingerspellStep(raw, params.signSystem);
       fs.questionType = isYesNoQuestion ? 'yes-no' : 'statement';
       nonWhSteps.push(fs);
+    }
+  }
+
+  // 1) Cross-208-Language Offline Phrase Match (instantly resolves all 22 official + 185 regional + world scripts!)
+  const matchedCoreKey = matchOfflineCorePhraseAcrossLanguages(cleanSentence);
+  const corePoseMap: Record<CorePhraseKey, SignPoseKey[]> = {
+    hello: [params.signSystem === 'ISL' ? 'namaste' : 'hello_salute'],
+    yes: ['nod_yes'],
+    no: ['shake_no'],
+    thank_you: ['thank_you'],
+    water: ['point_self', 'need_bend', 'drink_water'],
+    help: ['please_chest', 'help_lift', 'point_self'],
+    pain: ['point_self', 'pain'],
+    call_family: ['please_chest', 'call_phone', 'family'],
+    speak_slowly: ['please_chest', 'speak_slowly'],
+    understand: ['point_self', 'understand'],
+    wait: ['please_chest', 'wait_palm'],
+    restroom: ['restroom', 'where_wag'],
+  };
+
+  if (matchedCoreKey) {
+    const corePoses = corePoseMap[matchedCoreKey];
+    const mappedSteps: SignStep[] = [];
+    for (const p of corePoses) {
+      const entry =
+        SIGN_LEXICON.find((e) => e.pose === p) ||
+        SIGN_LEXICON.find((e) => p === 'namaste' && e.pose === 'hello_salute');
+      if (entry) {
+        usedPoses.add(p);
+        mappedSteps.push({
+          gloss: entry.gloss,
+          spokenWord: getLocalizedCorePhrase(matchedCoreKey, 'en-IN'),
+          pose: p,
+          handMotion: params.signSystem === 'ISL' ? entry.islMotion : entry.aslMotion,
+          facialCue: entry.facialCue,
+          handshapeLabel:
+            params.signSystem === 'ASL' && entry.aslHandshapeLabel
+              ? entry.aslHandshapeLabel
+              : entry.handshapeLabel,
+          locationLabel: entry.locationLabel,
+          palmOrientation: entry.palmOrientation,
+          questionType: entry.isWhWord ? 'wh' : 'statement',
+        });
+      }
+    }
+    if (mappedSteps.length > 0) {
+      const englishMeaning = getLocalizedCorePhrase(matchedCoreKey, 'en-IN');
+      const userTranslation = getLocalizedCorePhrase(
+        matchedCoreKey,
+        params.replyLanguageCode || 'en-IN'
+      );
+      return {
+        originalSentence: cleanSentence,
+        englishMeaning,
+        userLanguageTranslation: userTranslation,
+        sourceLanguageName: params.sourceLanguageName,
+        signSystem: params.signSystem,
+        glossSentence: mappedSteps.map((s) => s.gloss).join('  →  '),
+        facialGrammarSummary:
+          matchedCoreKey === 'restroom'
+            ? 'HandSpeak WH-Question NMS: Furrow eyebrows and lean forward on WHERE.'
+            : 'HandSpeak Statement NMS: Maintain warm eye contact, clear lip mouthing, and natural facial expression.',
+        steps: mappedSteps,
+        suggestedReplies: buildOfflineSuggestedReplies(
+          usedPoses,
+          matchedCoreKey === 'restroom',
+          params.replyLanguageCode || 'en-IN'
+        ),
+        mode: 'offline-instant',
+        providerUsed: 'handspeak-208-language-offline-engine',
+      };
     }
   }
 

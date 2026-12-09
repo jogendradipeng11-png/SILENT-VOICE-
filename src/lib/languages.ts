@@ -889,3 +889,46 @@ export function getLocalizedCorePhrasebook(languageCode: string) {
     localizedText: getLocalizedCorePhrase(meta.key, languageCode),
   }));
 }
+
+/**
+ * Instant search across all 208+ Indian & World languages by name, native script, state, or code.
+ */
+export function searchLanguages(query: string): LanguageOption[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return WORLD_LANGUAGES;
+  return WORLD_LANGUAGES.filter(
+    (l) =>
+      l.name.toLowerCase().includes(q) ||
+      l.nativeName.toLowerCase().includes(q) ||
+      l.code.toLowerCase().includes(q) ||
+      (l.stateOrArea && l.stateOrArea.toLowerCase().includes(q))
+  );
+}
+
+/**
+ * Reverse-matches any phrase spoken or typed in ANY of the 208+ offline language dictionaries
+ * back to its canonical CorePhraseKey so offline sign translation and two-person reply translation
+ * work across every Indian and world language script.
+ */
+export function matchOfflineCorePhraseAcrossLanguages(input: string): CorePhraseKey | null {
+  const clean = input
+    .toLowerCase()
+    .replace(/[.,!?;:"'()[\]{}।॥؟،]/g, '')
+    .trim();
+  if (!clean) return null;
+
+  for (const dict of Object.values(OFFLINE_TRANSLATIONS)) {
+    for (const [key, phrase] of Object.entries(dict)) {
+      const normalized = phrase
+        .toLowerCase()
+        .replace(/[.,!?;:"'()[\]{}।॥؟،]/g, '')
+        .trim();
+      if (!normalized) continue;
+      if (clean === normalized || (normalized.length >= 4 && clean.includes(normalized))) {
+        return key as CorePhraseKey;
+      }
+    }
+  }
+  return null;
+}
+
