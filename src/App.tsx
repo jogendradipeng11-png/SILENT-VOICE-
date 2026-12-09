@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { CommunicateView } from './components/CommunicateView';
 import { ListenView } from './components/ListenView';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { TrainModelView } from './components/TrainModelView';
 import { VaultPrivacyView } from './components/VaultPrivacyView';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
@@ -501,8 +502,9 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Zone 3: Single Primary Action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Install App & Primary Action */}
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton compact />
             <button
               type="button"
               onClick={handleHeaderAction}
