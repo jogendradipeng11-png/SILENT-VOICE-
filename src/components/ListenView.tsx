@@ -778,12 +778,15 @@ export const ListenView: React.FC<ListenViewProps> = ({
         </div>
       </div>
 
-      {/* AI Sign Language Video Action & Direct WhatsApp Answer Loop */}
+      {/* 3D AI Sign Language Man & Direct WhatsApp Answer Loop */}
       <SignLanguagePlayer
         translation={signTranslation}
         signSystem={signSystem}
         isEnhancing={isEnhancingSign}
         onChangeSignSystem={handleChangeSignSystem}
+        isListening={isListening}
+        onToggleListening={isListening ? stopListening : startListening}
+        speakerLanguageName={partnerLang.nativeName}
         onTranslateSentence={(text) => void translateAndRecordPartnerTurn(text)}
         onPasteWhatsAppText={() => void handlePasteWhatsAppText()}
         myLanguageCode={myLang.code}
