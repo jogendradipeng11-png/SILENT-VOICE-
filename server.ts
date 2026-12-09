@@ -711,6 +711,7 @@ app.post('/api/translate', async (req, res) => {
 
 const ALLOWED_SIGN_POSES = [
   'namaste',
+  'hello_salute',
   'wave',
   'nod_yes',
   'shake_no',
@@ -718,18 +719,37 @@ const ALLOWED_SIGN_POSES = [
   'eat_food',
   'help_lift',
   'thank_you',
+  'please_chest',
   'sorry',
   'pain',
   'doctor',
+  'hospital_cross',
   'call_phone',
   'wait_palm',
   'come_here',
   'go_away',
   'home',
   'family',
+  'mother_chin',
+  'father_forehead',
+  'friend_hook',
+  'name_tap',
+  'work_tap',
+  'school_clap',
+  'want_pull',
+  'need_bend',
+  'like_pull',
+  'more_tap',
+  'finish_flip',
   'understand',
   'speak_slowly',
   'question',
+  'where_wag',
+  'what_palms',
+  'who_chin',
+  'when_circle',
+  'why_forehead',
+  'how_roll',
   'point_self',
   'point_you',
   'love_heart',
@@ -767,22 +787,30 @@ app.post('/api/speech-to-sign', async (req, res) => {
     const requestedProvider = normalizeProvider(provider);
 
     const prompt = [
-      `You are an ultra-fast ${targetSignSystem === 'ISL' ? 'Indian Sign Language (ISL)' : 'American Sign Language (ASL)'} translator helping a hearing person communicate clearly with a deaf / sign-language person (in person or via WhatsApp messages).`,
+      `You are a HandSpeak-trained ${targetSignSystem === 'ISL' ? 'Indian Sign Language (ISL)' : 'American Sign Language (ASL)'} linguist and 3D Sign Animator choreographer helping a deaf / sign-language user immediately understand another person's voice or written message.`,
       `Input sentence in ${srcLang}: "${cleanSentence}"`,
-      `Convert the complete sentence into natural ${targetSignSystem} grammar order (Topic-Comment / SOV order for ISL, clear visual glosses for ASL) so a sign-language person understands immediately.`,
-      `Each step MUST pick the closest visual pose from this exact list: ${ALLOWED_SIGN_POSES.join(', ')}.`,
+      `Apply HandSpeak's 5 Sign Language Parameters (Handshape, Location, Movement, Palm Orientation, and Non-Manual Signals / Facial Grammar) and authentic ${targetSignSystem} Topic-Comment syntax:`,
+      '- For WH-questions (WHO, WHAT, WHERE, WHEN, WHY, HOW), place the WH-sign at the END of the clause using its dedicated pose (where_wag, what_palms, who_chin, when_circle, why_forehead, how_roll) with questionType="wh" (furrowed eyebrows).',
+      '- For Yes/No questions (Are you..., Did you..., Can you...), set questionType="yes-no" (raised eyebrows + slight forward lean) on the final clause.',
+      '- Use specific dictionary poses whenever matching (hello_salute for ASL Hello, namaste for ISL Namaste, please_chest for Please, sorry for Sorry, name_tap for Name, friend_hook for Friend, work_tap for Work, school_clap for School, hospital_cross for Hospital, want_pull for Want, need_bend for Need, like_pull for Like, more_tap for More, finish_flip for Finish/Done, mother_chin for Mother, father_forehead for Father).',
+      '- For proper nouns, names, or numbers, use pose="fingerspell" with uppercase characters in fingerspellLetters (our 3D Man articulates every A-Z letter and 0-9 digit!).',
+      `Each step MUST pick the exact closest pose from this list: ${ALLOWED_SIGN_POSES.join(', ')}.`,
       'Return strict JSON with keys:',
       '- englishMeaning (string): Clear plain English translation of the complete sentence.',
       '- glossSentence (string): Concise uppercase gloss sequence separated by " → ".',
-      '- facialGrammarSummary (string): One short sentence describing the overall facial expression (eyebrows, eyes, head tilt) for the sentence.',
-      `- suggestedReplies (array of 3 to 4 short natural answer strings in ${replyLang}): Helpful, direct answers that the user can tap right away to reply back on WhatsApp to this specific message.`,
+      '- facialGrammarSummary (string): One short sentence specifying the HandSpeak NMS facial grammar (furrowed brows for WH-question, raised brows for Yes/No question, or relaxed statement).',
+      `- suggestedReplies (array of 3 to 4 short natural answer strings in ${replyLang}): Helpful direct replies ready to tap and send back on WhatsApp.`,
       '- steps (array of 1 to 10 objects), each with:',
-      '  - gloss (string): Short uppercase sign gloss label (e.g., "WATER", "YOU", "WANT", "QUESTION?").',
+      '  - gloss (string): Short uppercase sign gloss label.',
       '  - spokenWord (string): Corresponding word/phrase from the sentence.',
-      `  - pose (string): Exact pose key from the allowed list above.`,
-      `  - handMotion (string): Clear 1-sentence instruction showing how the hands move in ${targetSignSystem}.`,
-      '  - facialCue (string): Short facial expression cue for that sign.',
-      '  - fingerspellLetters (array of strings): Only if pose is "fingerspell" (e.g. a name), list the uppercase letters; otherwise empty array [].',
+      '  - pose (string): Exact pose key from the allowed list above.',
+      `  - handMotion (string): Clear 1-sentence ${targetSignSystem} movement instruction.`,
+      '  - facialCue (string): Short Non-Manual Signal (eyebrows, head tilt, mouthing).',
+      '  - handshapeLabel (string): Exact HandSpeak handshape name (e.g. "Flat B-Hand", "W-Hand", "1-Hand", "S-Fist", "Claw 5-Hands").',
+      '  - locationLabel (string): Body/signing-space location (e.g. "Forehead", "Chin", "Center Chest", "Neutral Space").',
+      '  - palmOrientation (string): Palm direction (e.g. "Palm outward", "Palms upward", "Palm inward").',
+      '  - questionType (string): One of "wh", "yes-no", or "statement".',
+      '  - fingerspellLetters (array of strings): Only if pose is "fingerspell", list uppercase A-Z/0-9 characters; otherwise [].',
     ].join('\n');
 
     const { data, providerUsed } = await runWithProviderFallback(requestedProvider, async (prov) => {
@@ -805,6 +833,10 @@ app.post('/api/speech-to-sign', async (req, res) => {
                   pose: { type: Type.STRING, enum: [...ALLOWED_SIGN_POSES] },
                   handMotion: { type: Type.STRING },
                   facialCue: { type: Type.STRING },
+                  handshapeLabel: { type: Type.STRING },
+                  locationLabel: { type: Type.STRING },
+                  palmOrientation: { type: Type.STRING },
+                  questionType: { type: Type.STRING, enum: ['wh', 'yes-no', 'statement'] },
                   fingerspellLetters: { type: Type.ARRAY, items: { type: Type.STRING } },
                 },
                 required: ['gloss', 'spokenWord', 'pose', 'handMotion', 'facialCue'],
@@ -820,7 +852,7 @@ app.post('/api/speech-to-sign', async (req, res) => {
           endpointUrl: 'https://api.x.ai/v1/chat/completions',
           apiKey: getGrokApiKey(),
           model: process.env.GROK_TEXT_MODEL?.trim() || 'grok-3-mini',
-          systemPrompt: 'You are a fast ISL/ASL Sign Language translator JSON API. Respond with valid JSON only.',
+          systemPrompt: 'You are a fast HandSpeak-trained ISL/ASL Sign Language translator JSON API. Respond with valid JSON only.',
           userPrompt: prompt,
         });
       }
@@ -831,7 +863,7 @@ app.post('/api/speech-to-sign', async (req, res) => {
         endpointUrl: `${localBase}/chat/completions`,
         apiKey: process.env.LOCAL_MODEL_API_KEY?.trim() || undefined,
         model: process.env.LOCAL_MODEL_NAME?.trim() || 'llama3.2-vision',
-        systemPrompt: 'You are a fast ISL/ASL Sign Language translator JSON API. Respond with valid JSON only.',
+        systemPrompt: 'You are a fast HandSpeak-trained ISL/ASL Sign Language translator JSON API. Respond with valid JSON only.',
         userPrompt: prompt,
       });
     });
@@ -841,12 +873,20 @@ app.post('/api/speech-to-sign', async (req, res) => {
     const safeSteps = rawSteps.slice(0, 10).map((s: unknown) => {
       const item = (s ?? {}) as Record<string, unknown>;
       const rawPose = typeof item.pose === 'string' ? item.pose : 'open_explain';
+      const qType =
+        item.questionType === 'wh' || item.questionType === 'yes-no' || item.questionType === 'statement'
+          ? item.questionType
+          : undefined;
       return {
         gloss: typeof item.gloss === 'string' ? item.gloss : 'SIGN',
         spokenWord: typeof item.spokenWord === 'string' ? item.spokenWord : '',
         pose: poseSet.has(rawPose) ? rawPose : 'open_explain',
         handMotion: typeof item.handMotion === 'string' ? item.handMotion : 'Show clear open hand gesture.',
         facialCue: typeof item.facialCue === 'string' ? item.facialCue : 'Calm attentive gaze',
+        handshapeLabel: typeof item.handshapeLabel === 'string' ? item.handshapeLabel : undefined,
+        locationLabel: typeof item.locationLabel === 'string' ? item.locationLabel : undefined,
+        palmOrientation: typeof item.palmOrientation === 'string' ? item.palmOrientation : undefined,
+        questionType: qType,
         fingerspellLetters: Array.isArray(item.fingerspellLetters)
           ? item.fingerspellLetters.filter((l): l is string => typeof l === 'string').slice(0, 12)
           : undefined,

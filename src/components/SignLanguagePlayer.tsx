@@ -53,9 +53,10 @@ interface SignLanguagePlayerProps {
 }
 
 const QUICK_TEST_PHRASES = [
-  'Hello, how are you?',
+  'What is your name?',
+  'Where do you work?',
   'Did you eat food?',
-  'Please wait, I need help.',
+  'Please help me call my mother',
 ];
 
 export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
@@ -759,9 +760,44 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
               )}
 
               <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                {(activeStep.handshapeLabel || activeStep.locationLabel || activeStep.palmOrientation) && (
+                  <dl className="grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-2 pb-2 border-b border-slate-100 dark:border-slate-800/80">
+                    {activeStep.handshapeLabel && (
+                      <div>
+                        <dt className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                          Handshape
+                        </dt>
+                        <dd className="text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                          {activeStep.handshapeLabel}
+                        </dd>
+                      </div>
+                    )}
+                    {activeStep.locationLabel && (
+                      <div>
+                        <dt className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                          Location
+                        </dt>
+                        <dd className="text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                          {activeStep.locationLabel}
+                        </dd>
+                      </div>
+                    )}
+                    {activeStep.palmOrientation && (
+                      <div>
+                        <dt className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                          Palm Orientation
+                        </dt>
+                        <dd className="text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                          {activeStep.palmOrientation}
+                        </dd>
+                      </div>
+                    )}
+                  </dl>
+                )}
+
                 <div>
                   <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    3D Hand Action ({translation.signSystem})
+                    Movement ({translation.signSystem})
                   </h3>
                   <p className="mt-0.5 text-sm sm:text-base text-slate-900 dark:text-slate-100 leading-relaxed">
                     {activeStep.handMotion}
@@ -770,7 +806,7 @@ export const SignLanguagePlayer: React.FC<SignLanguagePlayerProps> = ({
 
                 <div>
                   <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    Facial Expression Cue
+                    Non-Manual Signal (Facial Grammar)
                   </h3>
                   <p className="mt-0.5 text-sm text-slate-700 dark:text-slate-300">
                     {activeStep.facialCue}

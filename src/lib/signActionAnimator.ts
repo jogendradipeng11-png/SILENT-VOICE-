@@ -1,4 +1,4 @@
-import type { SignPoseKey, SignStep, SignTranslationResult } from '../types';
+import type { SignPoseKey, SignStep, SignSystem, SignTranslationResult } from '../types';
 
 export type HandShape =
   | 'open'
@@ -10,6 +10,14 @@ export type HandShape =
   | 'phone'
   | 'namaste'
   | 'thumb'
+  | 'w_hand'
+  | 'h_two'
+  | 'f_ok'
+  | 'x_hook'
+  | 'l_shape'
+  | 'claw_5'
+  | 'no_snap'
+  | 'v_two'
   | 'fingerspell';
 
 export interface Vec2 {
@@ -90,7 +98,8 @@ function baseNeutralPose(): SignerRigPose {
 export function evaluatePoseRig(
   pose: SignPoseKey,
   phase: number,
-  letters?: string[]
+  letters?: string[],
+  signSystem: SignSystem = 'ASL'
 ): SignerRigPose {
   const p = clamp(phase, 0, 1);
   const rig = baseNeutralPose();
@@ -108,16 +117,49 @@ export function evaluatePoseRig(
   switch (pose) {
     case 'namaste': {
       const bow = wave01(p, 1);
-      rig.leftHand = { x: 193, y: 198 - bow * 10 };
-      rig.rightHand = { x: 207, y: 198 - bow * 10 };
-      rig.leftShape = 'namaste';
-      rig.rightShape = 'namaste';
-      rig.leftAngle = -0.12;
-      rig.rightAngle = 0.12;
-      rig.headOffsetY = bow * 6;
-      rig.headTilt = bow * 0.04;
-      rig.mouthSmile = 0.85;
-      rig.browLift = 0.35;
+      if (signSystem === 'ASL') {
+        // HandSpeak ASL Hello: flat B-hand saluting smoothly outward from temple/forehead
+        const out = easeInOut(Math.min(1, p * 1.25));
+        rig.leftHand = { x: 138, y: 244 };
+        rig.rightHand = { x: lerp(228, 294, out), y: lerp(96, 114, out) };
+        rig.rightShape = 'flat';
+        rig.rightAngle = lerp(-0.32, 0.22, out);
+        rig.headTilt = out * 0.05;
+        rig.mouthSmile = 0.92;
+        rig.browLift = 0.42;
+      } else {
+        rig.leftHand = { x: 193, y: 198 - bow * 10 };
+        rig.rightHand = { x: 207, y: 198 - bow * 10 };
+        rig.leftShape = 'namaste';
+        rig.rightShape = 'namaste';
+        rig.leftAngle = -0.12;
+        rig.rightAngle = 0.12;
+        rig.headOffsetY = bow * 6;
+        rig.headTilt = bow * 0.04;
+        rig.mouthSmile = 0.85;
+        rig.browLift = 0.35;
+      }
+      break;
+    }
+
+    case 'hello_salute': {
+      // HandSpeak ASL Hello: crisp flat B-hand from forehead moving outward-forward
+      const out = easeInOut(Math.min(1, p * 1.25));
+      rig.leftHand = { x: 138, y: 244 };
+      rig.rightHand = { x: lerp(228, 296, out), y: lerp(96, 112, out) };
+      rig.rightShape = 'flat';
+      rig.rightAngle = lerp(-0.32, 0.24, out);
+      rig.headTilt = out * 0.05;
+      rig.mouthSmile = 0.92;
+      rig.browLift = 0.45;
+      rig.trail = {
+        hand: 'right',
+        points: [
+          { x: 228, y: 96 },
+          { x: 266, y: 100 },
+          { x: 296, y: 112 },
+        ],
+      };
       break;
     }
 
@@ -162,10 +204,11 @@ export function evaluatePoseRig(
 
     case 'shake_no': {
       const shake = osc(p, 2);
+      const snap = wave01(p, 2);
       rig.leftHand = { x: 138, y: 244 };
-      rig.rightHand = { x: 262 + shake * 20, y: 174 };
-      rig.rightShape = 'open';
-      rig.rightAngle = shake * 0.35;
+      rig.rightHand = { x: 260 + shake * 12, y: 166 };
+      rig.rightShape = signSystem === 'ASL' ? (snap > 0.45 ? 'no_snap' : 'h_two') : 'open';
+      rig.rightAngle = shake * 0.25;
       rig.headOffsetX = shake * 10;
       rig.headTilt = -shake * 0.06;
       rig.browLift = -0.55;
@@ -174,28 +217,38 @@ export function evaluatePoseRig(
       rig.trail = {
         hand: 'right',
         points: [
-          { x: 242, y: 174 },
-          { x: 282, y: 174 },
+          { x: 246, y: 166 },
+          { x: 274, y: 166 },
         ],
       };
       break;
     }
 
     case 'drink_water': {
-      const lift = wave01(p, 1.5);
-      rig.leftHand = { x: 138, y: 244 };
-      rig.rightHand = { x: lerp(258, 224, lift), y: lerp(186, 134, lift) };
-      rig.rightShape = 'cup';
-      rig.rightAngle = lerp(0.05, -0.55, lift);
-      rig.headOffsetY = -lift * 3;
-      rig.mouthOpen = 0.2 + lift * 0.35;
-      rig.mouthSmile = 0.15;
+      if (signSystem === 'ASL') {
+        // HandSpeak ASL Water: W-hand (3 fingers up) tapping chin twice
+        const tap = wave01(p, 2);
+        rig.leftHand = { x: 138, y: 244 };
+        rig.rightHand = { x: lerp(234, 212, tap), y: lerp(146, 134, tap) };
+        rig.rightShape = 'w_hand';
+        rig.rightAngle = -0.18;
+        rig.mouthOpen = 0.22 + tap * 0.28;
+        rig.mouthSmile = 0.2;
+      } else {
+        const lift = wave01(p, 1.5);
+        rig.leftHand = { x: 138, y: 244 };
+        rig.rightHand = { x: lerp(258, 224, lift), y: lerp(186, 134, lift) };
+        rig.rightShape = 'cup';
+        rig.rightAngle = lerp(0.05, -0.55, lift);
+        rig.headOffsetY = -lift * 3;
+        rig.mouthOpen = 0.2 + lift * 0.35;
+        rig.mouthSmile = 0.15;
+      }
       rig.trail = {
         hand: 'right',
         points: [
-          { x: 258, y: 186 },
           { x: 244, y: 156 },
-          { x: 224, y: 134 },
+          { x: 214, y: 134 },
         ],
       };
       break;
@@ -539,12 +592,270 @@ export function evaluatePoseRig(
       break;
     }
 
+    case 'please_chest': {
+      // HandSpeak Please: flat B-hand rubbing smoothly in a circle on the chest
+      const a = p * Math.PI * 2 * 1.5;
+      rig.leftHand = { x: 136, y: 244 };
+      rig.rightHand = { x: 204 + Math.cos(a) * 16, y: 204 + Math.sin(a) * 13 };
+      rig.rightShape = 'flat';
+      rig.rightAngle = -0.22;
+      rig.browLift = 0.3;
+      rig.mouthSmile = 0.65;
+      break;
+    }
+
+    case 'where_wag': {
+      // HandSpeak WH-Question WHERE: raised index 1-hand wagging side-to-side, furrowed brows
+      const wag = osc(p, 2.5);
+      rig.leftHand = { x: 138, y: 244 };
+      rig.rightHand = { x: 266 + wag * 18, y: 162 };
+      rig.rightShape = 'point';
+      rig.rightAngle = wag * 0.45;
+      rig.browLift = -0.68; // WH-question furrowed brows
+      rig.headOffsetY = 3;
+      rig.headTilt = 0.05;
+      rig.mouthSmile = -0.05;
+      rig.questionMark = true;
+      break;
+    }
+
+    case 'what_palms': {
+      // HandSpeak WH-Question WHAT: both 5-hands palms up shaking lightly side to side, furrowed brows
+      const shake = osc(p, 2);
+      rig.leftHand = { x: 154 + shake * 10, y: 202 };
+      rig.rightHand = { x: 246 - shake * 10, y: 202 };
+      rig.leftShape = 'open';
+      rig.rightShape = 'open';
+      rig.leftAngle = -0.28 + shake * 0.14;
+      rig.rightAngle = 0.28 - shake * 0.14;
+      rig.browLift = -0.7; // WH-question furrowed brows
+      rig.headOffsetY = 4;
+      rig.mouthSmile = -0.08;
+      rig.questionMark = true;
+      break;
+    }
+
+    case 'who_chin': {
+      // HandSpeak WH-Question WHO: thumb on chin, index finger bending twice near mouth, furrowed brows
+      const bend = wave01(p, 2);
+      rig.leftHand = { x: 138, y: 244 };
+      rig.rightHand = { x: 214, y: 138 + bend * 4 };
+      rig.rightShape = bend > 0.5 ? 'x_hook' : 'l_shape';
+      rig.rightAngle = -0.18;
+      rig.browLift = -0.65;
+      rig.mouthOpen = 0.25;
+      rig.headOffsetY = 3;
+      rig.questionMark = true;
+      break;
+    }
+
+    case 'when_circle': {
+      // HandSpeak WH-Question WHEN: right index circles around stationary left index tip, furrowed brows
+      const a = p * Math.PI * 2;
+      rig.leftHand = { x: 184, y: 190 };
+      rig.leftShape = 'point';
+      rig.leftAngle = 0.1;
+      rig.rightHand = { x: 196 + Math.cos(a) * 20, y: 178 + Math.sin(a) * 16 };
+      rig.rightShape = 'point';
+      rig.rightAngle = -0.25;
+      rig.browLift = -0.65;
+      rig.headOffsetY = 3;
+      rig.questionMark = true;
+      break;
+    }
+
+    case 'why_forehead': {
+      // HandSpeak WH-Question WHY: touch forehead then pull outward into Y-hand, furrowed brows
+      const pull = easeInOut(Math.min(1, p * 1.25));
+      rig.leftHand = { x: 138, y: 244 };
+      rig.rightHand = { x: lerp(218, 266, pull), y: lerp(96, 152, pull) };
+      rig.rightShape = pull < 0.35 ? 'flat' : 'phone';
+      rig.rightAngle = lerp(-0.25, 0.15, pull);
+      rig.browLift = -0.72;
+      rig.headOffsetY = 3;
+      rig.questionMark = true;
+      break;
+    }
+
+    case 'how_roll': {
+      // HandSpeak WH-Question HOW: curved knuckles together rolling outward into open palms
+      const roll = easeInOut(wave01(p, 1));
+      rig.leftHand = { x: lerp(188, 170, roll), y: lerp(200, 192, roll) };
+      rig.rightHand = { x: lerp(212, 230, roll), y: lerp(200, 192, roll) };
+      rig.leftShape = roll < 0.45 ? 'cup' : 'open';
+      rig.rightShape = roll < 0.45 ? 'cup' : 'open';
+      rig.leftAngle = lerp(0.5, -0.35, roll);
+      rig.rightAngle = lerp(-0.5, 0.35, roll);
+      rig.browLift = -0.65;
+      rig.headOffsetY = 3;
+      rig.questionMark = true;
+      break;
+    }
+
+    case 'name_tap': {
+      // HandSpeak NAME: right H-hand (index+middle extended) tapping across left H-hand twice
+      const tap = wave01(p, 2);
+      rig.leftHand = { x: 184, y: 200 };
+      rig.rightHand = { x: 206, y: lerp(182, 198, tap) };
+      rig.leftShape = 'h_two';
+      rig.rightShape = 'h_two';
+      rig.leftAngle = 0.65;
+      rig.rightAngle = -0.65;
+      rig.browLift = 0.2;
+      rig.mouthSmile = 0.35;
+      break;
+    }
+
+    case 'friend_hook': {
+      // HandSpeak FRIEND: hooked X index fingers alternating interlock twice
+      const flip = wave01(p, 2);
+      rig.leftHand = { x: 188, y: 196 + (flip - 0.5) * 14 };
+      rig.rightHand = { x: 212, y: 196 - (flip - 0.5) * 14 };
+      rig.leftShape = 'x_hook';
+      rig.rightShape = 'x_hook';
+      rig.leftAngle = 0.45 - flip * 0.5;
+      rig.rightAngle = -0.45 + flip * 0.5;
+      rig.mouthSmile = 0.85;
+      rig.browLift = 0.35;
+      break;
+    }
+
+    case 'work_tap': {
+      // HandSpeak WORK: dominant S-fist tapping twice on back of non-dominant S-fist wrist
+      const tap = wave01(p, 2);
+      rig.leftHand = { x: 182, y: 208 };
+      rig.rightHand = { x: 202, y: lerp(178, 198, tap) };
+      rig.leftShape = 'fist';
+      rig.rightShape = 'fist';
+      rig.leftAngle = 0.35;
+      rig.rightAngle = -0.35;
+      rig.browLift = 0.1;
+      break;
+    }
+
+    case 'school_clap': {
+      // HandSpeak SCHOOL: flat B-hands clapping together gently twice
+      const clap = wave01(p, 2);
+      rig.leftHand = { x: 186, y: 206 };
+      rig.rightHand = { x: 214 - clap * 14, y: lerp(178, 200, clap) };
+      rig.leftShape = 'flat';
+      rig.rightShape = 'flat';
+      rig.leftAngle = 0.4;
+      rig.rightAngle = -0.4;
+      rig.mouthSmile = 0.45;
+      break;
+    }
+
+    case 'hospital_cross': {
+      // HandSpeak HOSPITAL: right H-hand tracing a "+" cross on left upper arm
+      const cross = p < 0.5 ? p * 2 : (p - 0.5) * 2;
+      rig.leftHand = { x: 138, y: 244 };
+      rig.rightHand =
+        p < 0.5
+          ? { x: 152, y: lerp(164, 196, cross) }
+          : { x: lerp(138, 166, cross), y: 180 };
+      rig.rightShape = 'h_two';
+      rig.rightAngle = -0.55;
+      rig.browLift = -0.2;
+      rig.accentTone = 'amber';
+      break;
+    }
+
+    case 'want_pull': {
+      // HandSpeak WANT: both claw-5 hands palms up pulling smoothly inward toward body
+      const pull = easeInOut(wave01(p, 1));
+      rig.leftHand = { x: lerp(152, 174, pull), y: lerp(206, 214, pull) };
+      rig.rightHand = { x: lerp(248, 226, pull), y: lerp(206, 214, pull) };
+      rig.leftShape = 'claw_5';
+      rig.rightShape = 'claw_5';
+      rig.leftAngle = -0.15;
+      rig.rightAngle = 0.15;
+      rig.browLift = 0.25;
+      break;
+    }
+
+    case 'need_bend': {
+      // HandSpeak NEED / MUST: X-hook hand nodding firmly downward twice
+      const bend = wave01(p, 2);
+      rig.leftHand = { x: 138, y: 244 };
+      rig.rightHand = { x: 256, y: lerp(166, 196, bend) };
+      rig.rightShape = 'x_hook';
+      rig.rightAngle = lerp(-0.15, 0.45, bend);
+      rig.browLift = -0.25;
+      rig.headOffsetY = bend * 5;
+      break;
+    }
+
+    case 'like_pull': {
+      // HandSpeak LIKE: middle+thumb pulling forward from chest into F/pinch
+      const pull = easeInOut(Math.min(1, p * 1.25));
+      rig.leftHand = { x: 138, y: 244 };
+      rig.rightHand = { x: lerp(204, 242, pull), y: 196 };
+      rig.rightShape = pull < 0.4 ? 'open' : 'f_ok';
+      rig.rightAngle = -0.1;
+      rig.mouthSmile = 0.85;
+      rig.browLift = 0.35;
+      break;
+    }
+
+    case 'more_tap': {
+      // HandSpeak MORE: both flat-O pinched hands tapping fingertips together twice
+      const tap = wave01(p, 2);
+      rig.leftHand = { x: lerp(166, 192, tap), y: 198 };
+      rig.rightHand = { x: lerp(234, 208, tap), y: 198 };
+      rig.leftShape = 'pinch';
+      rig.rightShape = 'pinch';
+      rig.leftAngle = 0.45;
+      rig.rightAngle = -0.45;
+      rig.browLift = 0.3;
+      rig.mouthSmile = 0.45;
+      break;
+    }
+
+    case 'finish_flip': {
+      // HandSpeak FINISH / DONE: both 5-hands flipping wrists sharply outward
+      const flip = easeInOut(wave01(p, 1.5));
+      rig.leftHand = { x: lerp(164, 134, flip), y: 196 };
+      rig.rightHand = { x: lerp(236, 266, flip), y: 196 };
+      rig.leftShape = 'open';
+      rig.rightShape = 'open';
+      rig.leftAngle = lerp(0.15, -0.75, flip);
+      rig.rightAngle = lerp(-0.15, 0.75, flip);
+      rig.mouthOpen = 0.35 * flip;
+      rig.browLift = 0.3;
+      break;
+    }
+
+    case 'mother_chin': {
+      // HandSpeak MOTHER: open 5-hand thumb tapping chin twice
+      const tap = wave01(p, 2);
+      rig.leftHand = { x: 138, y: 244 };
+      rig.rightHand = { x: lerp(234, 214, tap), y: 138 };
+      rig.rightShape = 'open';
+      rig.rightAngle = 0.12;
+      rig.mouthSmile = 0.75;
+      rig.browLift = 0.3;
+      break;
+    }
+
+    case 'father_forehead': {
+      // HandSpeak FATHER: open 5-hand thumb tapping forehead twice
+      const tap = wave01(p, 2);
+      rig.leftHand = { x: 138, y: 244 };
+      rig.rightHand = { x: lerp(236, 216, tap), y: 98 };
+      rig.rightShape = 'open';
+      rig.rightAngle = 0.1;
+      rig.mouthSmile = 0.7;
+      rig.browLift = 0.3;
+      break;
+    }
+
     case 'time_watch': {
       const tap = wave01(p, 2);
       rig.leftHand = { x: 176, y: 210 };
       rig.rightHand = { x: 192, y: lerp(182, 202, tap) };
       rig.leftShape = 'fist';
-      rig.rightShape = 'point';
+      rig.rightShape = 'x_hook';
       rig.rightAngle = -0.75;
       rig.browLift = 0.35;
       break;
@@ -553,12 +864,34 @@ export function evaluatePoseRig(
     case 'fingerspell': {
       const list = letters && letters.length > 0 ? letters : ['A'];
       const letterIdx = Math.min(list.length - 1, Math.floor(p * list.length));
-      const localBounce = wave01((p * list.length) % 1, 1);
+      const localPhase = (p * list.length) % 1;
+      const localBounce = wave01(localPhase, 1);
+      const currentChar = (list[letterIdx] || 'A').toUpperCase();
+
+      // Dynamic HandSpeak letter traces for J (scoop hook) and Z (zigzag)
+      let dx = letterIdx % 2 === 0 ? -4 : 4;
+      let dy = -localBounce * 8;
+      if (currentChar === 'J') {
+        dx = -Math.sin(localPhase * Math.PI) * 16;
+        dy = Math.sin(localPhase * Math.PI) * 18;
+      } else if (currentChar === 'Z') {
+        if (localPhase < 0.33) {
+          dx = lerp(-12, 12, localPhase / 0.33);
+          dy = -10;
+        } else if (localPhase < 0.66) {
+          dx = lerp(12, -12, (localPhase - 0.33) / 0.33);
+          dy = lerp(-10, 12, (localPhase - 0.33) / 0.33);
+        } else {
+          dx = lerp(-12, 14, (localPhase - 0.66) / 0.34);
+          dy = 12;
+        }
+      }
+
       rig.leftHand = { x: 144, y: 236 };
-      rig.rightHand = { x: 266 + (letterIdx % 2 === 0 ? -4 : 4), y: 162 - localBounce * 10 };
+      rig.rightHand = { x: 264 + dx, y: 162 + dy };
       rig.rightShape = 'fingerspell';
-      rig.rightAngle = (letterIdx % 2 === 0 ? -0.06 : 0.06);
-      rig.fingerspellLetter = list[letterIdx];
+      rig.rightAngle = currentChar === 'J' ? -0.45 * localPhase : letterIdx % 2 === 0 ? -0.05 : 0.05;
+      rig.fingerspellLetter = currentChar;
       rig.browLift = 0.2;
       rig.mouthSmile = 0.25;
       break;
@@ -892,9 +1225,14 @@ export function renderSignerFrame(
   };
 
   // Cross-step smooth interpolation during the first 18% of each sign
-  let rig = evaluatePoseRig(activeStep.pose, stepPhase, activeStep.fingerspellLetters);
+  let rig = evaluatePoseRig(activeStep.pose, stepPhase, activeStep.fingerspellLetters, translation.signSystem);
   if (previousStep && stepPhase < 0.18) {
-    const prevEndRig = evaluatePoseRig(previousStep.pose, 0.98, previousStep.fingerspellLetters);
+    const prevEndRig = evaluatePoseRig(
+      previousStep.pose,
+      0.98,
+      previousStep.fingerspellLetters,
+      translation.signSystem
+    );
     rig = interpolateRigs(prevEndRig, rig, stepPhase / 0.18);
   }
 

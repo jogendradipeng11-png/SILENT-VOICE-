@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import type { SignPoseKey, SignStep, SignTranslationResult } from '../types';
+import type { SignPoseKey, SignStep, SignSystem, SignTranslationResult } from '../types';
 import { evaluatePoseRig, interpolateRigs, type HandShape, type SignerRigPose } from './signActionAnimator';
 
 export type CameraPreset3D = 'front' | 'closeup' | 'angle';
@@ -664,67 +664,182 @@ function build3DManCharacter(renderer: THREE.WebGLRenderer): ManRig3D {
 }
 
 /**
- * Maps 2D parametric rig positions + pose depth semantics into true 3D signing space coordinates.
+ * Maps 2D parametric rig positions + HandSpeak 5-parameter depth & palm orientation
+ * semantics into true 3D signing space coordinates.
  */
-function compute3DPoseTargets(pose: SignPoseKey, rig2D: SignerRigPose): Pose3DTargets {
+function compute3DPoseTargets(
+  pose: SignPoseKey,
+  rig2D: SignerRigPose,
+  signSystem: SignSystem = 'ASL',
+  fingerspellLetter?: string
+): Pose3DTargets {
   // Convert 2D stage (x: 0..400, y: 0..300) into 3D torso-centered coordinates
   const mapX = (px: number) => (px - 200) * 0.0044;
   const mapY = (py: number) => 1.54 - (py - 118) * 0.0042;
 
   let lz = 0.24;
   let rz = 0.26;
-  let lPitch = -0.25;
-  let rPitch = -0.25;
+  let lPitch = -0.22;
+  let rPitch = -0.22;
   let lYaw = 0.2;
   let rYaw = -0.2;
 
   switch (pose) {
     case 'namaste':
-      lz = 0.28;
-      rz = 0.28;
-      lYaw = 1.2;
-      rYaw = -1.2;
+      if (signSystem === 'ASL') {
+        rz = 0.28;
+        rPitch = 0.05;
+        rYaw = -0.15;
+      } else {
+        lz = 0.28;
+        rz = 0.28;
+        lYaw = 1.2;
+        rYaw = -1.2;
+      }
+      break;
+    case 'hello_salute':
+      rz = 0.26;
+      rPitch = 0.05;
+      rYaw = -0.18;
       break;
     case 'drink_water':
+      if (signSystem === 'ASL') {
+        // HandSpeak ASL Water: W-hand palm sideways/inward tapping chin
+        rz = 0.21;
+        rPitch = -0.15;
+        rYaw = -1.15;
+      } else {
+        rz = 0.22;
+        rPitch = -0.5;
+        rYaw = -0.7;
+      }
+      break;
     case 'eat_food':
-      rz = 0.22;
-      rPitch = -0.5;
-      rYaw = -0.7;
+      rz = 0.21;
+      rPitch = -0.55;
+      rYaw = -0.65;
       break;
     case 'thank_you':
+      rz = 0.36;
+      rPitch = 0.55;
+      rYaw = -0.05;
+      break;
+    case 'please_chest':
+    case 'sorry':
+    case 'point_self':
+    case 'love_heart':
+    case 'like_pull':
+      lz = 0.22;
+      rz = 0.22;
+      rPitch = -0.45;
+      rYaw = -0.1;
+      break;
     case 'go_away':
     case 'point_you':
       rz = 0.42;
       rPitch = 0.45;
       break;
     case 'call_phone':
-      rz = 0.12;
-      rYaw = -0.8;
-      break;
     case 'sleep':
-      rz = 0.11;
-      rYaw = -0.9;
+      rz = 0.12;
+      rYaw = -0.85;
       break;
-    case 'point_self':
-    case 'sorry':
-    case 'love_heart':
-      lz = 0.22;
-      rz = 0.22;
-      rPitch = -0.45;
+    case 'where_wag':
+      rz = 0.36;
+      rPitch = 0.08;
+      rYaw = 0.05;
       break;
-    case 'wait_palm':
+    case 'what_palms':
     case 'question':
+    case 'want_pull':
     case 'open_explain':
+      // Palms facing upward / outward in neutral signing space
+      lz = 0.35;
+      rz = 0.35;
+      lPitch = 0.85;
+      rPitch = 0.85;
+      lYaw = 0.25;
+      rYaw = -0.25;
+      break;
+    case 'who_chin':
+      rz = 0.21;
+      rPitch = -0.15;
+      rYaw = -1.0;
+      break;
+    case 'when_circle':
+      lz = 0.3;
+      rz = 0.35;
+      lPitch = 0.1;
+      rPitch = 0.15;
+      break;
+    case 'why_forehead':
+      rz = 0.24;
+      rPitch = -0.2;
+      rYaw = -0.4;
+      break;
+    case 'how_roll':
       lz = 0.34;
       rz = 0.34;
-      lPitch = 0.2;
-      rPitch = 0.2;
+      lPitch = 0.65;
+      rPitch = 0.65;
+      lYaw = 0.7;
+      rYaw = -0.7;
+      break;
+    case 'name_tap':
+    case 'work_tap':
+    case 'school_clap':
+    case 'more_tap':
+    case 'friend_hook':
+      lz = 0.32;
+      rz = 0.34;
+      lPitch = 0.25;
+      rPitch = 0.25;
+      lYaw = 0.75;
+      rYaw = -0.75;
+      break;
+    case 'hospital_cross':
+      lz = 0.2;
+      rz = 0.25;
+      rPitch = -0.35;
+      rYaw = 0.55;
+      break;
+    case 'mother_chin':
+    case 'father_forehead':
+      rz = 0.2;
+      rPitch = 0.05;
+      rYaw = -1.15;
+      break;
+    case 'need_bend':
+    case 'finish_flip':
+    case 'wait_palm':
+      lz = 0.34;
+      rz = 0.34;
+      lPitch = 0.25;
+      rPitch = 0.25;
       break;
     case 'help_lift':
       lz = 0.32;
-      rz = 0.33;
-      lPitch = 0.9;
+      rz = 0.34;
+      lPitch = 0.95;
+      rPitch = 0.1;
       break;
+    case 'fingerspell': {
+      // HandSpeak ASL manual alphabet orientations
+      rz = 0.34;
+      rPitch = 0.05;
+      rYaw = 0.0;
+      const ch = (fingerspellLetter || '').toUpperCase();
+      if (ch === 'G' || ch === 'H') {
+        rYaw = -1.25;
+        rPitch = 0.15;
+      } else if (ch === 'P' || ch === 'Q') {
+        rPitch = 0.95;
+      } else if (/^[1-5]$/.test(ch)) {
+        // HandSpeak rule: ASL numbers 1–5 face palm inward toward signer
+        rYaw = Math.PI * 0.88;
+      }
+      break;
+    }
     default:
       break;
   }
@@ -737,100 +852,370 @@ function compute3DPoseTargets(pose: SignPoseKey, rig2D: SignerRigPose): Pose3DTa
   };
 }
 
-/**
- * Applies true 3D 5-finger articulation for every Sign Language HandShape.
- */
-function applyHandShape3D(hand: HandRig3D, shape: HandShape, side: 'left' | 'right'): void {
-  const m = side === 'left' ? -1 : 1;
+interface FingerPoseSpec {
+  thumb: [number, number, number, number]; // [rotX, rotY, rotZ, tipX]
+  index: [number, number, number]; // [baseCurl, tipCurl, spreadZ]
+  middle: [number, number, number];
+  ring: [number, number, number];
+  pinky: [number, number, number];
+}
 
-  const setFinger = (f: FingerRig, baseCurl: number, tipCurl: number, spreadZ = 0) => {
-    f.root.rotation.x = baseCurl;
-    f.root.rotation.z = spreadZ * m;
-    f.tip.rotation.x = tipCurl;
+/**
+ * HandSpeak ASL Manual Alphabet (A–Z) & Numbers (0–9) 5-finger kinematic pose lookup.
+ */
+function getManualAlphabetFingerSpec(charRaw?: string): FingerPoseSpec {
+  const ch = (charRaw || 'A').toUpperCase().slice(0, 1);
+  switch (ch) {
+    case 'A':
+      // Fist with thumb resting cleanly alongside index finger (HandSpeak A vs S rule)
+      return {
+        thumb: [0.18, 0.05, 0.35, 0.1],
+        index: [1.35, 1.3, 0],
+        middle: [1.4, 1.35, 0],
+        ring: [1.4, 1.35, 0],
+        pinky: [1.35, 1.3, 0],
+      };
+    case 'B':
+    case '4':
+      // 4 fingers straight & together, thumb tucked across palm
+      return {
+        thumb: [0.85, -0.55, -0.1, 0.6],
+        index: [0.05, 0.04, ch === '4' ? 0.16 : 0.01],
+        middle: [0.05, 0.04, ch === '4' ? 0.05 : 0],
+        ring: [0.05, 0.04, ch === '4' ? -0.05 : -0.01],
+        pinky: [0.06, 0.04, ch === '4' ? -0.16 : -0.02],
+      };
+    case 'C':
+      return {
+        thumb: [0.45, -0.2, 0.55, 0.45],
+        index: [0.68, 0.72, 0.02],
+        middle: [0.72, 0.75, 0],
+        ring: [0.72, 0.75, -0.02],
+        pinky: [0.68, 0.7, -0.04],
+      };
+    case 'D':
+    case '1':
+      return {
+        thumb: [0.65, -0.35, 0.25, 0.55],
+        index: [0.04, 0.04, 0],
+        middle: [1.2, 1.1, 0],
+        ring: [1.3, 1.2, 0],
+        pinky: [1.35, 1.25, 0],
+      };
+    case 'E':
+      return {
+        thumb: [0.95, -0.45, 0.1, 0.7],
+        index: [1.05, 1.25, 0],
+        middle: [1.08, 1.28, 0],
+        ring: [1.08, 1.28, 0],
+        pinky: [1.05, 1.2, 0],
+      };
+    case 'F':
+    case '9':
+      // Thumb + index pinch OK ring; middle, ring, pinky straight & spread
+      return {
+        thumb: [0.72, -0.3, 0.35, 0.45],
+        index: [0.95, 0.85, 0.04],
+        middle: [0.06, 0.05, 0.08],
+        ring: [0.07, 0.06, -0.04],
+        pinky: [0.09, 0.07, -0.16],
+      };
+    case 'G':
+      return {
+        thumb: [0.25, -0.1, 0.4, 0.1],
+        index: [0.08, 0.06, 0],
+        middle: [1.35, 1.3, 0],
+        ring: [1.38, 1.32, 0],
+        pinky: [1.35, 1.28, 0],
+      };
+    case 'H':
+    case 'U':
+      return {
+        thumb: [0.75, -0.4, 0.15, 0.55],
+        index: [0.05, 0.04, 0.01],
+        middle: [0.05, 0.04, -0.01],
+        ring: [1.38, 1.32, 0],
+        pinky: [1.35, 1.28, 0],
+      };
+    case 'I':
+    case 'J':
+      // Only pinky extended upward
+      return {
+        thumb: [0.75, -0.35, 0.2, 0.6],
+        index: [1.35, 1.3, 0],
+        middle: [1.4, 1.35, 0],
+        ring: [1.4, 1.35, 0],
+        pinky: [0.06, 0.05, -0.15],
+      };
+    case 'K':
+    case 'P':
+      return {
+        thumb: [0.35, -0.25, 0.35, 0.1],
+        index: [0.05, 0.04, 0.16],
+        middle: [0.42, 0.08, -0.06],
+        ring: [1.38, 1.32, 0],
+        pinky: [1.35, 1.28, 0],
+      };
+    case 'L':
+      return {
+        thumb: [-0.08, 0.05, 0.95, 0.05],
+        index: [0.04, 0.04, 0.05],
+        middle: [1.38, 1.32, 0],
+        ring: [1.4, 1.35, 0],
+        pinky: [1.35, 1.3, 0],
+      };
+    case 'M':
+    case 'N':
+    case 'T':
+      return {
+        thumb: [0.82, -0.35, 0.15, 0.45],
+        index: [1.18, 1.15, 0],
+        middle: [1.22, 1.18, 0],
+        ring: [ch === 'M' ? 1.22 : 1.38, 1.22, 0],
+        pinky: [1.38, 1.32, 0],
+      };
+    case 'O':
+    case '0':
+      return {
+        thumb: [0.78, -0.3, 0.4, 0.48],
+        index: [0.85, 0.82, 0.04],
+        middle: [0.88, 0.85, 0],
+        ring: [0.9, 0.85, -0.03],
+        pinky: [0.9, 0.82, -0.06],
+      };
+    case 'Q':
+      return {
+        thumb: [0.25, -0.1, 0.45, 0.1],
+        index: [0.1, 0.08, 0.02],
+        middle: [1.38, 1.32, 0],
+        ring: [1.4, 1.35, 0],
+        pinky: [1.35, 1.3, 0],
+      };
+    case 'R':
+      return {
+        thumb: [0.75, -0.35, 0.2, 0.55],
+        index: [0.08, 0.06, -0.08],
+        middle: [0.12, 0.08, 0.12],
+        ring: [1.38, 1.32, 0],
+        pinky: [1.35, 1.28, 0],
+      };
+    case 'S':
+      // Fist with thumb wrapped tightly across front of fingers
+      return {
+        thumb: [0.9, -0.45, -0.05, 0.65],
+        index: [1.38, 1.32, 0],
+        middle: [1.42, 1.36, 0],
+        ring: [1.42, 1.36, 0],
+        pinky: [1.38, 1.32, 0],
+      };
+    case 'V':
+    case '2':
+      return {
+        thumb: [0.75, -0.38, 0.18, 0.55],
+        index: [0.04, 0.04, 0.2],
+        middle: [0.05, 0.04, -0.14],
+        ring: [1.38, 1.32, 0],
+        pinky: [1.35, 1.28, 0],
+      };
+    case 'W':
+    case '6':
+      // 3 fingers up (index, middle, ring); thumb touches pinky
+      return {
+        thumb: [0.72, -0.35, 0.2, 0.52],
+        index: [0.05, 0.04, 0.18],
+        middle: [0.05, 0.04, 0.02],
+        ring: [0.06, 0.05, -0.16],
+        pinky: [1.28, 1.22, 0],
+      };
+    case '3':
+      // ASL 3: Thumb, index, middle extended
+      return {
+        thumb: [-0.08, 0.05, 0.85, 0.05],
+        index: [0.05, 0.04, 0.16],
+        middle: [0.05, 0.04, -0.1],
+        ring: [1.38, 1.32, 0],
+        pinky: [1.35, 1.28, 0],
+      };
+    case '5':
+      return {
+        thumb: [0.1, 0.05, 0.72, 0.08],
+        index: [0.06, 0.06, 0.18],
+        middle: [0.05, 0.05, 0.04],
+        ring: [0.07, 0.06, -0.08],
+        pinky: [0.09, 0.08, -0.2],
+      };
+    case '7':
+      // Thumb touches ring finger; index, middle, pinky up
+      return {
+        thumb: [0.75, -0.32, 0.25, 0.52],
+        index: [0.05, 0.04, 0.16],
+        middle: [0.05, 0.04, 0.02],
+        ring: [1.1, 1.05, 0],
+        pinky: [0.08, 0.06, -0.18],
+      };
+    case '8':
+      // Thumb touches middle finger; index, ring, pinky up
+      return {
+        thumb: [0.75, -0.32, 0.25, 0.52],
+        index: [0.05, 0.04, 0.16],
+        middle: [1.1, 1.05, 0],
+        ring: [0.06, 0.05, -0.06],
+        pinky: [0.08, 0.06, -0.18],
+      };
+    case 'X':
+      // Hooked index finger
+      return {
+        thumb: [0.72, -0.35, 0.2, 0.55],
+        index: [0.52, 1.15, 0],
+        middle: [1.38, 1.32, 0],
+        ring: [1.4, 1.35, 0],
+        pinky: [1.35, 1.3, 0],
+      };
+    case 'Y':
+      return {
+        thumb: [-0.2, 0.1, 0.95, 0.05],
+        index: [1.35, 1.3, 0],
+        middle: [1.4, 1.35, 0],
+        ring: [1.38, 1.35, 0],
+        pinky: [0.08, 0.06, -0.35],
+      };
+    case 'Z':
+    default:
+      return {
+        thumb: [0.68, -0.35, 0.25, 0.55],
+        index: [0.04, 0.04, 0],
+        middle: [1.35, 1.3, 0],
+        ring: [1.38, 1.3, 0],
+        pinky: [1.35, 1.25, 0],
+      };
+  }
+}
+
+/**
+ * Applies true 3D 5-finger articulation with smooth exponential damping for every
+ * HandSpeak HandShape and every manual alphabet letter (A–Z) & number (0–9).
+ */
+function applyHandShape3D(
+  hand: HandRig3D,
+  shape: HandShape,
+  side: 'left' | 'right',
+  dt: number,
+  fingerspellLetter?: string
+): void {
+  const m = side === 'left' ? -1 : 1;
+  const k = 18; // Fast crisp finger damping without mechanical snapping
+
+  const dampFinger = (f: FingerRig, baseCurl: number, tipCurl: number, spreadZ = 0) => {
+    f.root.rotation.x = THREE.MathUtils.damp(f.root.rotation.x, baseCurl, k, dt);
+    f.root.rotation.z = THREE.MathUtils.damp(f.root.rotation.z, spreadZ * m, k, dt);
+    f.tip.rotation.x = THREE.MathUtils.damp(f.tip.rotation.x, tipCurl, k, dt);
+  };
+
+  const dampThumb = (rx: number, ry: number, rz: number, tipX: number) => {
+    hand.thumb.root.rotation.x = THREE.MathUtils.damp(hand.thumb.root.rotation.x, rx, k, dt);
+    hand.thumb.root.rotation.y = THREE.MathUtils.damp(hand.thumb.root.rotation.y, ry * m, k, dt);
+    hand.thumb.root.rotation.z = THREE.MathUtils.damp(hand.thumb.root.rotation.z, rz * m, k, dt);
+    hand.thumb.tip.rotation.x = THREE.MathUtils.damp(hand.thumb.tip.rotation.x, tipX, k, dt);
+  };
+
+  const applySpec = (spec: FingerPoseSpec) => {
+    dampThumb(spec.thumb[0], spec.thumb[1], spec.thumb[2], spec.thumb[3]);
+    dampFinger(hand.index, spec.index[0], spec.index[1], spec.index[2]);
+    dampFinger(hand.middle, spec.middle[0], spec.middle[1], spec.middle[2]);
+    dampFinger(hand.ring, spec.ring[0], spec.ring[1], spec.ring[2]);
+    dampFinger(hand.pinky, spec.pinky[0], spec.pinky[1], spec.pinky[2]);
   };
 
   switch (shape) {
+    case 'fingerspell':
+      applySpec(getManualAlphabetFingerSpec(fingerspellLetter));
+      break;
+
+    case 'w_hand':
+      applySpec(getManualAlphabetFingerSpec('W'));
+      break;
+
+    case 'h_two':
+      applySpec(getManualAlphabetFingerSpec('H'));
+      break;
+
+    case 'v_two':
+      applySpec(getManualAlphabetFingerSpec('V'));
+      break;
+
+    case 'f_ok':
+      applySpec(getManualAlphabetFingerSpec('F'));
+      break;
+
+    case 'x_hook':
+      applySpec(getManualAlphabetFingerSpec('X'));
+      break;
+
+    case 'l_shape':
+      applySpec(getManualAlphabetFingerSpec('L'));
+      break;
+
+    case 'claw_5':
+      dampThumb(0.32, -0.1, 0.65, 0.42);
+      dampFinger(hand.index, 0.58, 0.85, 0.16);
+      dampFinger(hand.middle, 0.58, 0.85, 0.04);
+      dampFinger(hand.ring, 0.6, 0.85, -0.06);
+      dampFinger(hand.pinky, 0.62, 0.82, -0.18);
+      break;
+
+    case 'no_snap':
+      // HandSpeak ASL NO: index & middle fingers snapped down to meet thumb
+      dampThumb(0.65, -0.25, 0.45, 0.25);
+      dampFinger(hand.index, 0.82, 0.25, 0.02);
+      dampFinger(hand.middle, 0.85, 0.25, -0.02);
+      dampFinger(hand.ring, 1.38, 1.32, 0);
+      dampFinger(hand.pinky, 1.35, 1.28, 0);
+      break;
+
     case 'fist':
-      hand.thumb.root.rotation.set(0.7, -0.3 * m, 0.25 * m);
-      hand.thumb.tip.rotation.x = 0.65;
-      setFinger(hand.index, 1.35, 1.3, 0);
-      setFinger(hand.middle, 1.4, 1.35, 0);
-      setFinger(hand.ring, 1.4, 1.35, 0);
-      setFinger(hand.pinky, 1.35, 1.3, 0);
+      applySpec(getManualAlphabetFingerSpec('S'));
       break;
 
     case 'thumb':
-      hand.thumb.root.rotation.set(-0.25, 0.1 * m, 0.65 * m);
-      hand.thumb.tip.rotation.x = 0.05;
-      setFinger(hand.index, 1.35, 1.3, 0);
-      setFinger(hand.middle, 1.4, 1.35, 0);
-      setFinger(hand.ring, 1.4, 1.35, 0);
-      setFinger(hand.pinky, 1.35, 1.3, 0);
+      dampThumb(-0.25, 0.1, 0.65, 0.05);
+      dampFinger(hand.index, 1.35, 1.3, 0);
+      dampFinger(hand.middle, 1.4, 1.35, 0);
+      dampFinger(hand.ring, 1.4, 1.35, 0);
+      dampFinger(hand.pinky, 1.35, 1.3, 0);
       break;
 
     case 'point':
-      hand.thumb.root.rotation.set(0.65, -0.35 * m, 0.25 * m);
-      hand.thumb.tip.rotation.x = 0.55;
-      setFinger(hand.index, 0.04, 0.04, 0);
-      setFinger(hand.middle, 1.35, 1.3, 0);
-      setFinger(hand.ring, 1.38, 1.3, 0);
-      setFinger(hand.pinky, 1.35, 1.25, 0);
+      applySpec(getManualAlphabetFingerSpec('1'));
       break;
 
     case 'phone':
-      hand.thumb.root.rotation.set(-0.2, 0.1 * m, 0.95 * m);
-      hand.thumb.tip.rotation.x = 0.05;
-      setFinger(hand.index, 1.35, 1.3, 0);
-      setFinger(hand.middle, 1.4, 1.35, 0);
-      setFinger(hand.ring, 1.38, 1.35, 0);
-      setFinger(hand.pinky, 0.08, 0.06, -0.35);
+      applySpec(getManualAlphabetFingerSpec('Y'));
       break;
 
     case 'cup':
-      hand.thumb.root.rotation.set(0.45, -0.2 * m, 0.55 * m);
-      hand.thumb.tip.rotation.x = 0.45;
-      setFinger(hand.index, 0.68, 0.72, 0);
-      setFinger(hand.middle, 0.72, 0.75, 0);
-      setFinger(hand.ring, 0.72, 0.75, 0);
-      setFinger(hand.pinky, 0.68, 0.7, 0);
+      applySpec(getManualAlphabetFingerSpec('C'));
       break;
 
     case 'pinch':
-      hand.thumb.root.rotation.set(0.85, -0.35 * m, 0.35 * m);
-      hand.thumb.tip.rotation.x = 0.3;
-      setFinger(hand.index, 0.9, 0.45, 0.08);
-      setFinger(hand.middle, 0.95, 0.45, 0.03);
-      setFinger(hand.ring, 1.0, 0.45, -0.04);
-      setFinger(hand.pinky, 1.0, 0.45, -0.08);
+      dampThumb(0.85, -0.35, 0.35, 0.3);
+      dampFinger(hand.index, 0.9, 0.45, 0.08);
+      dampFinger(hand.middle, 0.95, 0.45, 0.03);
+      dampFinger(hand.ring, 1.0, 0.45, -0.04);
+      dampFinger(hand.pinky, 1.0, 0.45, -0.08);
       break;
 
     case 'flat':
     case 'namaste':
-      hand.thumb.root.rotation.set(0.12, -0.25 * m, 0.22 * m);
-      hand.thumb.tip.rotation.x = 0.05;
-      setFinger(hand.index, 0.05, 0.04, 0.01);
-      setFinger(hand.middle, 0.05, 0.04, 0);
-      setFinger(hand.ring, 0.05, 0.04, -0.01);
-      setFinger(hand.pinky, 0.06, 0.04, -0.02);
-      break;
-
-    case 'fingerspell':
-      hand.thumb.root.rotation.set(0.25, -0.2 * m, 0.45 * m);
-      hand.thumb.tip.rotation.x = 0.2;
-      setFinger(hand.index, 0.15, 0.12, 0.14);
-      setFinger(hand.middle, 0.18, 0.12, 0.04);
-      setFinger(hand.ring, 0.65, 0.6, -0.04);
-      setFinger(hand.pinky, 0.75, 0.65, -0.1);
+      dampThumb(0.12, -0.25, 0.22, 0.05);
+      dampFinger(hand.index, 0.05, 0.04, 0.01);
+      dampFinger(hand.middle, 0.05, 0.04, 0);
+      dampFinger(hand.ring, 0.05, 0.04, -0.01);
+      dampFinger(hand.pinky, 0.06, 0.04, -0.02);
       break;
 
     case 'open':
     default:
-      hand.thumb.root.rotation.set(0.1, 0.05 * m, 0.68 * m);
-      hand.thumb.tip.rotation.x = 0.08;
-      setFinger(hand.index, 0.08, 0.08, 0.16);
-      setFinger(hand.middle, 0.07, 0.07, 0.04);
-      setFinger(hand.ring, 0.09, 0.08, -0.06);
-      setFinger(hand.pinky, 0.12, 0.1, -0.18);
+      applySpec(getManualAlphabetFingerSpec('5'));
       break;
   }
 }
@@ -859,7 +1244,9 @@ function updateArm3D(
   targetZ: number,
   handRot: [number, number, number],
   shape: HandShape,
-  isActiveAccent: boolean
+  isActiveAccent: boolean,
+  dt: number,
+  fingerspellLetter?: string
 ): void {
   _vShoulder.copy(arm.shoulderAnchor);
   _vTarget.set(targetX, targetY, targetZ);
@@ -906,10 +1293,12 @@ function updateArm3D(
   arm.cuff.position.copy(_vMid);
   arm.cuff.quaternion.copy(arm.forearm.quaternion);
 
-  // Position & orient hand
+  // Position & orient hand with smooth damping
   arm.hand.group.position.copy(_vTarget);
-  arm.hand.group.rotation.set(handRot[0], handRot[1], handRot[2]);
-  applyHandShape3D(arm.hand, shape, arm.side);
+  arm.hand.group.rotation.x = THREE.MathUtils.damp(arm.hand.group.rotation.x, handRot[0], 14, dt);
+  arm.hand.group.rotation.y = THREE.MathUtils.damp(arm.hand.group.rotation.y, handRot[1], 14, dt);
+  arm.hand.group.rotation.z = THREE.MathUtils.damp(arm.hand.group.rotation.z, handRot[2], 14, dt);
+  applyHandShape3D(arm.hand, shape, arm.side, dt, fingerspellLetter);
 
   const haloMat = arm.hand.halo.material as THREE.MeshBasicMaterial;
   haloMat.opacity = isActiveAccent ? 0.34 : 0.12;
@@ -1052,15 +1441,36 @@ export class Sign3DManController {
     const dt = Math.min(0.08, Math.max(0.001, deltaSec));
 
     let activePose: SignPoseKey = 'open_explain';
+    let activeStep: SignStep | undefined;
     let rig2D: SignerRigPose;
+    const signSystem: SignSystem = translation?.signSystem ?? 'ASL';
 
     if (translation && translation.steps.length > 0) {
-      const step = translation.steps[Math.min(stepIndex, translation.steps.length - 1)];
-      activePose = step.pose;
-      rig2D = evaluatePoseRig(step.pose, reducedMotion ? 0.5 : stepPhase, step.fingerspellLetters);
+      activeStep = translation.steps[Math.min(stepIndex, translation.steps.length - 1)];
+      activePose = activeStep.pose;
+      rig2D = evaluatePoseRig(
+        activeStep.pose,
+        reducedMotion ? 0.5 : stepPhase,
+        activeStep.fingerspellLetters,
+        signSystem
+      );
       if (previousStep && stepPhase < 0.22 && !reducedMotion) {
-        const prevRig = evaluatePoseRig(previousStep.pose, 0.98, previousStep.fingerspellLetters);
+        const prevRig = evaluatePoseRig(
+          previousStep.pose,
+          0.98,
+          previousStep.fingerspellLetters,
+          signSystem
+        );
         rig2D = interpolateRigs(prevRig, rig2D, stepPhase / 0.22);
+      }
+
+      // Enforce HandSpeak Non-Manual Signals (NMS): raised brows for Yes/No questions, furrowed for WH-questions
+      if (activeStep.questionType === 'yes-no') {
+        rig2D.browLift = Math.max(rig2D.browLift, 0.72);
+        rig2D.headOffsetY = Math.max(rig2D.headOffsetY, 3);
+      } else if (activeStep.questionType === 'wh') {
+        rig2D.browLift = Math.min(rig2D.browLift, -0.65);
+        rig2D.headOffsetY = Math.max(rig2D.headOffsetY, 3);
       }
     } else {
       // Friendly alive idle pose when waiting for another person's voice or written message
@@ -1108,13 +1518,13 @@ export class Sign3DManController {
       dt
     );
 
-    // Eyebrows (raised for questions/warmth, furrowed for WH-questions & pain)
+    // Eyebrows (raised for Yes/No questions & warmth, furrowed for WH-questions & pain)
     const browY = 0.066 + rig2D.browLift * 0.012;
     const browAngle = rig2D.browLift < 0 ? -rig2D.browLift * 0.28 : -rig2D.browLift * 0.08;
-    this.man.leftBrow.position.y = browY;
-    this.man.rightBrow.position.y = browY;
-    this.man.leftBrow.rotation.z = Math.PI / 2 - browAngle;
-    this.man.rightBrow.rotation.z = Math.PI / 2 + browAngle;
+    this.man.leftBrow.position.y = THREE.MathUtils.damp(this.man.leftBrow.position.y, browY, 14, dt);
+    this.man.rightBrow.position.y = THREE.MathUtils.damp(this.man.rightBrow.position.y, browY, 14, dt);
+    this.man.leftBrow.rotation.z = THREE.MathUtils.damp(this.man.leftBrow.rotation.z, Math.PI / 2 - browAngle, 14, dt);
+    this.man.rightBrow.rotation.z = THREE.MathUtils.damp(this.man.rightBrow.rotation.z, Math.PI / 2 + browAngle, 14, dt);
 
     // Eyelids blink smoothly
     const lidScale = THREE.MathUtils.clamp(1.15 - rig2D.eyeOpen, 0.12, 1.05);
@@ -1130,7 +1540,7 @@ export class Sign3DManController {
     this.man.upperLip.rotation.z = Math.PI / 2 + rig2D.mouthSmile * 0.06;
 
     // 2) Smooth 3D Arm & 5-Finger Hand Kinematics
-    const targets3D = compute3DPoseTargets(activePose, rig2D);
+    const targets3D = compute3DPoseTargets(activePose, rig2D, signSystem, rig2D.fingerspellLetter);
     const dampSpeed = translation ? 14 : 6;
     this.curLeftWrist.x = THREE.MathUtils.damp(this.curLeftWrist.x, targets3D.leftWrist[0], dampSpeed, dt);
     this.curLeftWrist.y = THREE.MathUtils.damp(this.curLeftWrist.y, targets3D.leftWrist[1], dampSpeed, dt);
@@ -1148,7 +1558,8 @@ export class Sign3DManController {
       this.curLeftWrist.z,
       targets3D.leftHandRot,
       rig2D.leftShape,
-      isSigning
+      isSigning,
+      dt
     );
     updateArm3D(
       this.man.rightArm,
@@ -1157,7 +1568,9 @@ export class Sign3DManController {
       this.curRightWrist.z,
       targets3D.rightHandRot,
       rig2D.rightShape,
-      isSigning
+      isSigning,
+      dt,
+      rig2D.fingerspellLetter
     );
 
     // 3) Floating Question & Fingerspell Badges

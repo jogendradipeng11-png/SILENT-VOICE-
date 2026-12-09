@@ -44,6 +44,7 @@ export type SignSystem = 'ISL' | 'ASL';
 
 export type SignPoseKey =
   | 'namaste'
+  | 'hello_salute'
   | 'wave'
   | 'nod_yes'
   | 'shake_no'
@@ -51,18 +52,37 @@ export type SignPoseKey =
   | 'eat_food'
   | 'help_lift'
   | 'thank_you'
+  | 'please_chest'
   | 'sorry'
   | 'pain'
   | 'doctor'
+  | 'hospital_cross'
   | 'call_phone'
   | 'wait_palm'
   | 'come_here'
   | 'go_away'
   | 'home'
   | 'family'
+  | 'mother_chin'
+  | 'father_forehead'
+  | 'friend_hook'
+  | 'name_tap'
+  | 'work_tap'
+  | 'school_clap'
+  | 'want_pull'
+  | 'need_bend'
+  | 'like_pull'
+  | 'more_tap'
+  | 'finish_flip'
   | 'understand'
   | 'speak_slowly'
   | 'question'
+  | 'where_wag'
+  | 'what_palms'
+  | 'who_chin'
+  | 'when_circle'
+  | 'why_forehead'
+  | 'how_roll'
   | 'point_self'
   | 'point_you'
   | 'love_heart'
@@ -81,6 +101,11 @@ export interface SignStep {
   handMotion: string;
   facialCue: string;
   fingerspellLetters?: string[];
+  /** HandSpeak 5-Parameter Phonology metadata */
+  handshapeLabel?: string;
+  locationLabel?: string;
+  palmOrientation?: string;
+  questionType?: 'wh' | 'yes-no' | 'statement';
 }
 
 export interface SignTranslationResult {
